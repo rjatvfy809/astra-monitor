@@ -56,7 +56,7 @@ export type AmdSysfsData = {
 };
 
 /**
- * What the amdgpu driver reports in sysfs, used when amdgpu_top isn't installed.
+ * What the amdgpu driver reports in sysfs: the load and memory shown in the panel.
  * The hwmon units are millidegrees, microwatts, millivolts, RPM and Hz.
  */
 export function amdSysfsData(readings: AmdSysfsReadings): AmdSysfsData {
@@ -117,4 +117,28 @@ export function amdSysfsData(readings: AmdSysfsReadings): AmdSysfsData {
     addSensor(readings.temperature, 1000, 'Temperature', 'Edge Temperature', 'C');
 
     return data;
+}
+
+/** What a sysfs reading and an amdgpu_top sample have in common */
+type AmdLoad = {
+    activity: { GFX?: number; pipes: unknown[] };
+    vram: { percent?: number; total?: number; used?: number; pipes: unknown[] };
+};
+
+/**
+ * Adds to a sysfs reading what only amdgpu_top reports. Load and memory stay those of
+ * sysfs, so the panel doesn't jump when amdgpu_top starts and stops with the menu.
+ */
+export function mergeAmdDetails<T extends AmdLoad>(reading: T, details: T | undefined): T {
+    if(!details) return reading;
+    return {
+        ...details,
+        activity: { ...details.activity, GFX: reading.activity.GFX ?? details.activity.GFX },
+        vram: {
+            ...details.vram,
+            percent: reading.vram.percent ?? details.vram.percent,
+            total: reading.vram.total ?? details.vram.total,
+            used: reading.vram.used ?? details.vram.used,
+        },
+    };
 }

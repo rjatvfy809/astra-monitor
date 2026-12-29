@@ -159,7 +159,7 @@ Astra Monitor runs on Linux desktops with GNOME Shell 45 or newer. When a tool i
 
 | Device | Data source and limits |
 | --- | --- |
-| AMD GPU | `amdgpu_top`; without it `amdgpu` sysfs (no per-process list) |
+| AMD GPU | `amdgpu` sysfs, plus `amdgpu_top` for the details in the menus |
 | NVIDIA GPU | `nvidia-smi` |
 | Intel GPU, `i915` driver | `intel_gpu_top`, with a sysfs fallback |
 | Intel GPU, `xe` driver | sysfs: clock and activity only |
@@ -273,7 +273,7 @@ GPU monitoring is supported for AMD, NVIDIA and Intel GPUs.
 
 #### AMD GPUs
 
-For users with AMD GPUs (Discrete or Integrated), [amdgpu_top](https://github.com/Umio-Yasuno/amdgpu_top) is recommended. Without it, the activity, memory and sensors published by the `amdgpu` driver in sysfs are shown.
+For users with AMD GPUs (Discrete or Integrated), [amdgpu_top](https://github.com/Umio-Yasuno/amdgpu_top) is recommended. The panel shows the activity and memory published by the `amdgpu` driver in sysfs; `amdgpu_top` runs only while a menu with GPU details is open. Without it, what sysfs publishes is all that's shown.
 
 ##### Ubuntu / Debian
 
