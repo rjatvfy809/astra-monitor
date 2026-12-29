@@ -898,10 +898,6 @@ export default class Utils {
         return (await Utils.getAmdGpuTopPathAsync()) !== false;
     }
 
-    static hasRadeonTop(): boolean {
-        return Utils.commandPathLookup('radeontop -v') !== false;
-    }
-
     static hasNvidiaSmi(): boolean {
         return Utils.commandPathLookup('nvidia-smi -h') !== false;
     }

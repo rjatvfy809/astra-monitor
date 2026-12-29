@@ -1,0 +1,12 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "rootDir": ".",
+        "noCheck": true,
+        "noResolve": true,
+        "types": [],
+        "incremental": false
+    },
+    "files": ["extension.ts", "prefs.ts"],
+    "include": ["src/**/*.ts"]
+}

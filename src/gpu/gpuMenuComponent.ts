@@ -2025,6 +2025,7 @@ export default class GpuMenuComponent {
         this.clear();
         this.shown = true;
 
+        Utils.gpuMonitor.requestGpuDetails(this);
         Utils.gpuMonitor.listen(this, 'displays', this.updateDisplays.bind(this));
 
         const gpuData = Utils.gpuMonitor.getCurrentValue('gpu') as Map<
@@ -2067,6 +2068,7 @@ export default class GpuMenuComponent {
         this.shown = false;
         this.cancelDisplayUpdate();
         this.clear();
+        Utils.gpuMonitor.releaseGpuDetails(this);
         Utils.gpuMonitor.unlisten(this, 'displays');
     }
 

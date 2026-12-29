@@ -41,7 +41,7 @@ import {
     parseMemTotal,
     parseSysfsNumber,
 } from './intelGpuUtils.js';
-import { amdSysfsData } from './amdSysfsUtils.js';
+import { amdSysfsData, mergeAmdDetails } from './amdSysfsUtils.js';
 
 // eslint-disable-next-line no-shadow
 enum GpuSensorPriority {
@@ -397,9 +397,16 @@ export default class GpuMonitor extends Monitor {
     private intelCpuTempPath?: string | null;
     private systemMemoryTotal?: number | null;
 
-    // AMD GPUs read from sysfs because amdgpu_top isn't installed: uuid to drm card
+    // AMD GPUs read from sysfs: uuid to drm card
     private amdSysfsGpus: Map<string, string> = new Map();
     private updateAmdSysfsTask: CancellableTaskManager<boolean>;
+    private amdSysfsReadings: Map<string, GenericGpuInfo> = new Map();
+
+    // amdgpu_top costs a few percent of a CPU core: it runs only for the menus showing
+    // what sysfs lacks, or all the time where sysfs can't give load and memory
+    private amdGpuTop: { path: string; always: boolean } | null = null;
+    private amdDetails: Map<string, GenericGpuInfo> = new Map();
+    private detailRequesters: Set<object> = new Set();
 
     private updateDisplaysTask: CancellableTaskManager<boolean>;
 
@@ -557,25 +564,19 @@ export default class GpuMonitor extends Monitor {
             }
         }
 
-        if(hasAMD && (await Utils.hasAmdGpuTopAsync()) && !this.updateAmdGpuTask.isRunning) {
-            // Max 2 updates per second
-            const timer = Math.round(Math.max(500, this.updateFrequency * 1000));
+        if(hasAMD) {
             const path = await Utils.getAmdGpuTopPathAsync();
-
-            if(path === false) {
-                Utils.error('Failed to find amdgpu_top');
-                return;
-            }
-
-            this.updateAmdGpuTask.start(`${path}amdgpu_top -J -u 5 -s ${timer} -n 0`, {
-                flush: { always: true },
-            });
-        }
-
-        // Without amdgpu_top the amdgpu driver still reports load, memory and sensors
-        if(hasAMD && !(await Utils.hasAmdGpuTopAsync())) {
-            await this.startAmdSysfsGpus(generation);
             if(this.isGpuTaskStale(generation)) return;
+
+            // The amdgpu driver reports load, memory and sensors without any process
+            const complete = await this.startAmdSysfsGpus(generation);
+            if(this.isGpuTaskStale(generation)) return;
+
+            if(path !== false) {
+                if(!complete) this.amdSysfsGpus.clear();
+                this.amdGpuTop = { path, always: !complete };
+                this.updateAmdGpuTopTask();
+            }
         }
 
         let hasNvidia = false;
@@ -606,6 +607,43 @@ export default class GpuMonitor extends Monitor {
         }
     }
 
+    /** Called by a menu while it shows the GPU details only amdgpu_top provides */
+    requestGpuDetails(requester: object) {
+        this.detailRequesters.add(requester);
+        this.updateAmdGpuTopTask();
+    }
+
+    releaseGpuDetails(requester: object) {
+        this.detailRequesters.delete(requester);
+        this.updateAmdGpuTopTask();
+    }
+
+    /** Starts or stops amdgpu_top to match what needs it right now */
+    private updateAmdGpuTopTask() {
+        const top = this.amdGpuTop;
+        if(!top || (!top.always && this.detailRequesters.size === 0)) {
+            if(this.updateAmdGpuTask?.isRunning) this.updateAmdGpuTask.stop();
+            this.amdDetails.clear();
+            return;
+        }
+        if(this.updateAmdGpuTask.isRunning) return;
+
+        // Max 2 updates per second
+        const timer = Math.round(Math.max(500, this.updateFrequency * 1000));
+        this.updateAmdGpuTask.start(`${top.path}amdgpu_top -J -u 5 -s ${timer} -n 0`, {
+            flush: { always: true },
+        });
+    }
+
+    private withAmdDetails(readings: Map<string, GenericGpuInfo>) {
+        return new Map(
+            Array.from(readings, ([id, reading]) => [
+                id,
+                mergeAmdDetails(reading, this.amdDetails.get(id)),
+            ])
+        );
+    }
+
     /**
      * stopGpuTask() bumps the generation: a start that was still awaiting when the tasks
      * got stopped, or restarted with other GPUs, is stale and must not start anything
@@ -617,7 +655,8 @@ export default class GpuMonitor extends Monitor {
     private stopGpuTask() {
         this.gpuTaskGeneration++;
 
-        if(this.updateAmdGpuTask?.isRunning) this.updateAmdGpuTask.stop();
+        this.amdGpuTop = null;
+        this.updateAmdGpuTopTask();
         if(this.updateNvidiaGpuTask?.isRunning) this.updateNvidiaGpuTask.stop();
 
         for(const task of this.updateIntelGpuTasks.values()) task.destroy();
@@ -626,6 +665,7 @@ export default class GpuMonitor extends Monitor {
         this.intelSamples.clear();
         this.intelPrevious.clear();
         this.amdSysfsGpus.clear();
+        this.amdSysfsReadings.clear();
     }
 
     update(): boolean {
@@ -762,7 +802,11 @@ export default class GpuMonitor extends Monitor {
     }
 
     updateAmdGpu(data: ContinuousTaskManagerData) {
-        if(data.exit || !data.result) return;
+        if(data.exit) {
+            this.amdDetails.clear();
+            return;
+        }
+        if(!data.result) return;
 
         try {
             const json: { devices: AmdInfoRaw[] } = JSON.parse(data.result);
@@ -1359,7 +1403,16 @@ export default class GpuMonitor extends Monitor {
                 gpus.set(id, gpu);
             }
 
-            this.pushGpuUpdate(gpus);
+            // Without sysfs counters amdgpu_top is the only source
+            if(this.amdSysfsGpus.size === 0) {
+                this.pushGpuUpdate(gpus);
+                return;
+            }
+
+            // The history keeps the pace of the sysfs polls: this only updates the details
+            this.amdDetails = gpus;
+            if(this.amdSysfsReadings.size > 0)
+                this.notify('gpuUpdate', this.withAmdDetails(this.amdSysfsReadings));
         } catch(e: any) {
             Utils.error('Error updating AMD GPU', e);
         }
@@ -2271,7 +2324,9 @@ export default class GpuMonitor extends Monitor {
         }
     }
 
-    private async startAmdSysfsGpus(generation: number) {
+    /** @returns whether sysfs has the load and the memory of every monitored AMD GPU */
+    private async startAmdSysfsGpus(generation: number): Promise<boolean> {
+        let complete = true;
         const monitoredGPUs = Utils.getMonitoredGPUs() ?? [];
         for(const gpu of monitoredGPUs.filter(monitored => Utils.isAmdGpu(monitored))) {
             const uuid = Utils.getGpuUUID(gpu);
@@ -2281,14 +2336,22 @@ export default class GpuMonitor extends Monitor {
                     folders: true,
                     files: false,
                 });
-                if(this.isGpuTaskStale(generation)) return;
+                if(this.isGpuTaskStale(generation)) return false;
 
                 const card = nodes.find(node => /^card\d+$/.test(node.name));
                 if(card) this.amdSysfsGpus.set(uuid, card.name);
+
+                // Existence only: reading a sleeping GPU would wake it up
+                const counters = ['gpu_busy_percent', 'mem_info_vram_used', 'mem_info_vram_total'];
+                const exists = (name: string) =>
+                    GLib.file_test(`/sys/bus/pci/devices/${uuid}/${name}`, GLib.FileTest.EXISTS);
+                if(!card || !counters.every(exists)) complete = false;
             } catch(e: any) {
                 Utils.warn(`Failed to find the drm node of the AMD GPU ${uuid}`);
+                complete = false;
             }
         }
+        return complete;
     }
 
     private async getAmdHwmonPath(devicePath: string): Promise<string | null> {
@@ -2325,7 +2388,10 @@ export default class GpuMonitor extends Monitor {
                 gpus.set(uuid, gpu);
 
                 // A sleeping discrete GPU is idle: reading its counters would wake it up
-                const status = await Utils.readFileAsync(`${devicePath}/power/runtime_status`, true);
+                const status = await Utils.readFileAsync(
+                    `${devicePath}/power/runtime_status`,
+                    true
+                );
                 if(status.trim() === 'suspended') {
                     gpu.activity.GFX = 0;
                     return;
@@ -2401,7 +2467,8 @@ export default class GpuMonitor extends Monitor {
         // Stopped while reading
         if(!this.status || this.amdSysfsGpus.size === 0) return false;
 
-        this.pushGpuUpdate(gpus);
+        this.amdSysfsReadings = gpus;
+        this.pushGpuUpdate(this.withAmdDetails(gpus));
         return true;
     }
 

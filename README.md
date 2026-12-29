@@ -115,6 +115,16 @@ Follow these simple steps:
 2. Search for "Astra Monitor".
 3. Click on the extension and follow the on-screen instructions to install.
 
+### From Source
+
+Run `install.sh` to build the extension from this repository and install it for the current user:
+
+```bash
+bash ./install.sh
+```
+
+It needs `glib-compile-schemas` and either TypeScript 5.6+ or `npx` (which downloads TypeScript). Translations are compiled by `po2mo.mjs`, so gettext isn't needed. The build skips type checking, so the npm development dependencies do not have to be installed. Log out and back in, then enable the extension.
+
 ### NixOS
 
 If you are using NixOS, you can install Astra Monitor adding the following to your `configuration.nix`:
@@ -149,7 +159,7 @@ Astra Monitor runs on Linux desktops with GNOME Shell 45 or newer. When a tool i
 
 | Device | Data source and limits |
 | --- | --- |
-| AMD GPU | `amdgpu_top`; without it `amdgpu` sysfs (no per-process list) |
+| AMD GPU | `amdgpu` sysfs, plus `amdgpu_top` for the details in the menus |
 | NVIDIA GPU | `nvidia-smi` |
 | Intel GPU, `i915` driver | `intel_gpu_top`, with a sysfs fallback |
 | Intel GPU, `xe` driver | sysfs: clock and activity only |
@@ -263,7 +273,7 @@ GPU monitoring is supported for AMD, NVIDIA and Intel GPUs.
 
 #### AMD GPUs
 
-For users with AMD GPUs (Discrete or Integrated), [amdgpu_top](https://github.com/Umio-Yasuno/amdgpu_top) is recommended. Without it, the activity, memory and sensors published by the `amdgpu` driver in sysfs are shown.
+For users with AMD GPUs (Discrete or Integrated), [amdgpu_top](https://github.com/Umio-Yasuno/amdgpu_top) is recommended. The panel shows the activity and memory published by the `amdgpu` driver in sysfs; `amdgpu_top` runs only while a menu with GPU details is open. Without it, what sysfs publishes is all that's shown.
 
 ##### Ubuntu / Debian
 

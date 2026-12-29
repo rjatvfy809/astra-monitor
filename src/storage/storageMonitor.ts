@@ -19,6 +19,7 @@
  */
 
 import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
 
 import Config from '../config.js';
 import Utils, { DiskInfo } from '../utils/utils.js';
@@ -156,6 +157,14 @@ type PidIO = {
     time: number;
 };
 
+type UsageDiskCache = {
+    id: string;
+    mountpoint: string;
+    device: number;
+    size: number;
+    expiresAt: number;
+};
+
 type StorageDataSources = {
     storageUsage?: string;
     topProcesses?: string;
@@ -167,6 +176,13 @@ export default class StorageMonitor extends Monitor {
     static get TOP_PROCESSES_LIMIT() {
         return 10;
     }
+
+    // How long the main disk size and mountpoint are reused before running lsblk again
+    static get USAGE_DISK_CACHE_SECONDS() {
+        return 60;
+    }
+
+    private usageDiskCache?: UsageDiskCache;
 
     private topProcessesCache: TopProcessesCache;
     private diskChecks: Record<string, boolean>;
@@ -296,6 +312,7 @@ export default class StorageMonitor extends Monitor {
 
         //this.disksCacheFilled = false;
         this.disksCache?.clear();
+        this.usageDiskCache = undefined;
     }
 
     async checkMainDiskAsync(disks?: Map<string, DiskInfo>): Promise<string | null> {
@@ -565,6 +582,8 @@ export default class StorageMonitor extends Monitor {
 
     async updateStorageUsageProc(): Promise<boolean> {
         let mainDisk = Config.get_string('storage-main');
+        if(await this.updateStorageUsageCached(mainDisk)) return true;
+
         const disks = await Utils.listDisksAsync(this.updateStorageUsageTask);
 
         try {
@@ -594,12 +613,8 @@ export default class StorageMonitor extends Monitor {
                     const usage = parseInt(json.blockdevices[0]['fsuse%'], 10);
                     const size = json.blockdevices[0]['size'];
 
-                    this.pushUsageHistory('storageUsage', {
-                        size: size,
-                        used: Math.round((size * usage) / 100),
-                        free: Math.round((size * (100 - usage)) / 100),
-                        usePercentage: usage,
-                    });
+                    this.pushDiskUsage(size, usage);
+                    await this.cacheUsageDisk(mainDisk!, disk, size);
                     return true;
                 }
             }
@@ -607,6 +622,96 @@ export default class StorageMonitor extends Monitor {
             Utils.error('Error updating storage usage', e);
         }
         return false;
+    }
+
+    private pushDiskUsage(size: number, usage: number) {
+        this.pushUsageHistory('storageUsage', {
+            size: size,
+            used: Math.round((size * usage) / 100),
+            free: Math.round((size * (100 - usage)) / 100),
+            usePercentage: usage,
+        });
+    }
+
+    /**
+     * Reads the usage of the cached main disk without running any process.
+     * Returns false when lsblk has to be run again.
+     */
+    private async updateStorageUsageCached(mainDisk: string | null): Promise<boolean> {
+        const cache = this.usageDiskCache;
+        if(!cache || cache.id !== mainDisk || GLib.get_monotonic_time() > cache.expiresAt)
+            return false;
+
+        try {
+            // The device number of the mountpoint changes when the disk is unmounted
+            if((await this.getDeviceNumberAsync(cache.mountpoint)) !== cache.device) return false;
+
+            const info = await this.getFilesystemInfoAsync(cache.mountpoint);
+            const total = info.get_attribute_uint64('filesystem::size');
+            if(!total) return false;
+
+            const used = info.get_attribute_uint64('filesystem::used');
+            this.pushDiskUsage(cache.size, Math.round((used * 100) / total));
+            return true;
+        } catch(e: any) {
+            return false;
+        }
+    }
+
+    private async cacheUsageDisk(id: string, disk: DiskInfo, size: number) {
+        this.usageDiskCache = undefined;
+
+        // Unmounted and swap devices have no filesystem to query
+        const mountpoint = disk.mountpoints?.find(m => m?.startsWith('/'));
+        if(!mountpoint) return;
+
+        try {
+            this.usageDiskCache = {
+                id,
+                mountpoint,
+                device: await this.getDeviceNumberAsync(mountpoint),
+                size,
+                expiresAt:
+                    GLib.get_monotonic_time() + StorageMonitor.USAGE_DISK_CACHE_SECONDS * 1000000,
+            };
+        } catch(e: any) {
+            /* EMPTY */
+        }
+    }
+
+    private getDeviceNumberAsync(path: string): Promise<number> {
+        return new Promise((resolve, reject) => {
+            Gio.File.new_for_path(path).query_info_async(
+                'unix::device',
+                Gio.FileQueryInfoFlags.NONE,
+                GLib.PRIORITY_DEFAULT,
+                null,
+                (file, res) => {
+                    try {
+                        resolve(file!.query_info_finish(res).get_attribute_uint32('unix::device'));
+                    } catch(e) {
+                        reject(e);
+                    }
+                }
+            );
+        });
+    }
+
+    private getFilesystemInfoAsync(path: string): Promise<Gio.FileInfo> {
+        return new Promise((resolve, reject) => {
+            Gio.File.new_for_path(path).query_filesystem_info_async(
+                'filesystem::size,filesystem::used',
+                GLib.PRIORITY_DEFAULT,
+                null,
+                (file, res) => {
+                    try {
+                        resolve(file!.query_filesystem_info_finish(res));
+                    } catch(e) {
+                        reject(e);
+                    }
+                }
+            );
+        });
     }
 
     async updateStorageUsageGTop(): Promise<boolean> {
