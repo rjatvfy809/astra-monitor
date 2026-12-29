@@ -41,6 +41,7 @@ import {
     parseMemTotal,
     parseSysfsNumber,
 } from './intelGpuUtils.js';
+import { amdSysfsData } from './amdSysfsUtils.js';
 
 // eslint-disable-next-line no-shadow
 enum GpuSensorPriority {
@@ -396,6 +397,10 @@ export default class GpuMonitor extends Monitor {
     private intelCpuTempPath?: string | null;
     private systemMemoryTotal?: number | null;
 
+    // AMD GPUs read from sysfs because amdgpu_top isn't installed: uuid to drm card
+    private amdSysfsGpus: Map<string, string> = new Map();
+    private updateAmdSysfsTask: CancellableTaskManager<boolean>;
+
     private updateDisplaysTask: CancellableTaskManager<boolean>;
 
     private infoPipesCaches: Map<
@@ -418,6 +423,7 @@ export default class GpuMonitor extends Monitor {
         this.updateNvidiaGpuTask.listen(this, this.updateNvidiaGpu.bind(this));
 
         this.updateIntelGpuTask = new CancellableTaskManager();
+        this.updateAmdSysfsTask = new CancellableTaskManager();
 
         this.reset();
 
@@ -484,6 +490,7 @@ export default class GpuMonitor extends Monitor {
     reset() {
         this.updateDisplaysTask?.cancel();
         this.updateIntelGpuTask?.cancel();
+        this.updateAmdSysfsTask?.cancel();
 
         this.infoPipesCaches.clear();
         this.intelSamples.clear();
@@ -565,6 +572,12 @@ export default class GpuMonitor extends Monitor {
             });
         }
 
+        // Without amdgpu_top the amdgpu driver still reports load, memory and sensors
+        if(hasAMD && !(await Utils.hasAmdGpuTopAsync())) {
+            await this.startAmdSysfsGpus(generation);
+            if(this.isGpuTaskStale(generation)) return;
+        }
+
         let hasNvidia = false;
         for(const gpu of monitoredGPUs) {
             if(Utils.isNvidiaGpu(gpu)) {
@@ -612,6 +625,7 @@ export default class GpuMonitor extends Monitor {
         this.intelGpus.clear();
         this.intelSamples.clear();
         this.intelPrevious.clear();
+        this.amdSysfsGpus.clear();
     }
 
     update(): boolean {
@@ -623,6 +637,10 @@ export default class GpuMonitor extends Monitor {
 
         if(this.intelGpus.size > 0 && !this.updateIntelGpuTask.isRunning) {
             this.runUpdate('intelGpu');
+        }
+
+        if(this.amdSysfsGpus.size > 0 && !this.updateAmdSysfsTask.isRunning) {
+            this.runUpdate('amdSysfsGpu');
         }
 
         return true;
@@ -638,6 +656,16 @@ export default class GpuMonitor extends Monitor {
     }
 
     runUpdate(key: string, ...params: any[]) {
+        if(key === 'amdSysfsGpu') {
+            this.runTask({
+                key,
+                task: this.updateAmdSysfsTask,
+                run: this.updateAmdSysfsGpu.bind(this),
+                callback: () => {},
+            });
+            return;
+        }
+
         if(key === 'intelGpu') {
             this.runTask({
                 key,
@@ -2243,6 +2271,140 @@ export default class GpuMonitor extends Monitor {
         }
     }
 
+    private async startAmdSysfsGpus(generation: number) {
+        const monitoredGPUs = Utils.getMonitoredGPUs() ?? [];
+        for(const gpu of monitoredGPUs.filter(monitored => Utils.isAmdGpu(monitored))) {
+            const uuid = Utils.getGpuUUID(gpu);
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                const nodes = await Utils.listDirAsync(`/sys/bus/pci/devices/${uuid}/drm`, {
+                    folders: true,
+                    files: false,
+                });
+                if(this.isGpuTaskStale(generation)) return;
+
+                const card = nodes.find(node => /^card\d+$/.test(node.name));
+                if(card) this.amdSysfsGpus.set(uuid, card.name);
+            } catch(e: any) {
+                Utils.warn(`Failed to find the drm node of the AMD GPU ${uuid}`);
+            }
+        }
+    }
+
+    private async getAmdHwmonPath(devicePath: string): Promise<string | null> {
+        try {
+            const nodes = await Utils.listDirAsync(`${devicePath}/hwmon`, {
+                folders: true,
+                files: false,
+            });
+            const hwmon = nodes.find(node => /^hwmon\d+$/.test(node.name));
+            return hwmon ? `${devicePath}/hwmon/${hwmon.name}` : null;
+        } catch(e: any) {
+            return null;
+        }
+    }
+
+    private async updateAmdSysfsGpu(): Promise<boolean> {
+        if(this.amdSysfsGpus.size === 0) return false;
+
+        const gpus = new Map<string, GenericGpuInfo>();
+
+        await Promise.all(
+            Array.from(this.amdSysfsGpus.entries()).map(async ([uuid, card]) => {
+                const devicePath = `/sys/bus/pci/devices/${uuid}`;
+                const gpu: GenericGpuInfo = {
+                    id: uuid,
+                    family: 'AMD',
+                    info: { pipes: [{ name: 'DRM Card', data: card }] },
+                    vram: { pipes: [] },
+                    activity: { pipes: [] },
+                    topProcesses: [],
+                    sensors: { categories: [], list: [] },
+                    raw: undefined,
+                };
+                gpus.set(uuid, gpu);
+
+                // A sleeping discrete GPU is idle: reading its counters would wake it up
+                const status = await Utils.readFileAsync(`${devicePath}/power/runtime_status`, true);
+                if(status.trim() === 'suspended') {
+                    gpu.activity.GFX = 0;
+                    return;
+                }
+
+                const hwmon = await this.getAmdHwmonPath(devicePath);
+                const read = (path: string) => Utils.readFileAsync(path, true);
+                const readHwmon = (name: string) =>
+                    hwmon ? read(`${hwmon}/${name}`) : Promise.resolve('');
+
+                const [
+                    busy,
+                    memoryBusy,
+                    vramUsed,
+                    vramTotal,
+                    gttUsed,
+                    gttTotal,
+                    temperature,
+                    averagePower,
+                    inputPower,
+                    voltage,
+                    fan,
+                    gpuClock,
+                    memoryClock,
+                ] = await Promise.all([
+                    read(`${devicePath}/gpu_busy_percent`),
+                    read(`${devicePath}/mem_busy_percent`),
+                    read(`${devicePath}/mem_info_vram_used`),
+                    read(`${devicePath}/mem_info_vram_total`),
+                    read(`${devicePath}/mem_info_gtt_used`),
+                    read(`${devicePath}/mem_info_gtt_total`),
+                    readHwmon('temp1_input'),
+                    readHwmon('power1_average'),
+                    readHwmon('power1_input'),
+                    readHwmon('in0_input'),
+                    readHwmon('fan1_input'),
+                    readHwmon('freq1_input'),
+                    readHwmon('freq2_input'),
+                ]);
+
+                const data = amdSysfsData({
+                    busy,
+                    memoryBusy,
+                    vramUsed,
+                    vramTotal,
+                    gttUsed,
+                    gttTotal,
+                    temperature,
+                    power: averagePower || inputPower,
+                    voltage,
+                    fan,
+                    gpuClock,
+                    memoryClock,
+                });
+                gpu.activity = data.activity;
+                gpu.vram = data.vram;
+
+                for(const { category, priority, ...reading } of data.sensors) {
+                    const sensor = { ...reading, priority: GpuSensorPriority[priority] };
+                    let group = gpu.sensors.categories.find(c => c.name === category);
+                    if(!group) {
+                        group = { name: category, sensors: [] };
+                        gpu.sensors.categories.push(group);
+                    }
+                    group.sensors.push(sensor);
+                    gpu.sensors.list.push(sensor);
+                }
+                // The compact menu shows the first ones: the most important first
+                gpu.sensors.list.sort((a, b) => b.priority - a.priority);
+            })
+        );
+
+        // Stopped while reading
+        if(!this.status || this.amdSysfsGpus.size === 0) return false;
+
+        this.pushGpuUpdate(gpus);
+        return true;
+    }
+
     /**
      * Intel GPUs are monitored through 'intel_gpu_top -J' when available: it's the only
      * source for engines activity and per-client usage. Everything it doesn't provide
@@ -2396,6 +2558,17 @@ export default class GpuMonitor extends Monitor {
         return this.systemMemoryTotal;
     }
 
+    /** i915 exposes the GT counters on the card, the xe driver under its first GT */
+    private async readIntelGtAsync(
+        cardPath: string,
+        i915: string,
+        xe: string | null
+    ): Promise<string> {
+        const value = await Utils.readFileAsync(`${cardPath}/${i915}`, true);
+        if(value || !xe) return value;
+        return Utils.readFileAsync(`${cardPath}/device/tile0/gt0/${xe}`, true);
+    }
+
     private async updateIntelGpu(): Promise<boolean> {
         if(this.intelGpus.size === 0) return false;
 
@@ -2416,12 +2589,21 @@ export default class GpuMonitor extends Monitor {
                 const energyPath = device.integrated ? raplPath : null;
                 const cpuTempPath = device.integrated ? tempPath : null;
 
+                // Reading the xe counters wakes a sleeping discrete GPU up
+                const asleep =
+                    !device.integrated &&
+                    (
+                        await Utils.readFileAsync(`${cardPath}/device/power/runtime_status`, true)
+                    ).trim() === 'suspended';
+                const readGt = (i915: string, xe: string) =>
+                    this.readIntelGtAsync(cardPath, i915, asleep ? null : xe);
+
                 const [curFreq, maxFreq, minFreq, rc6Residency, energy, temperature] =
                     await Promise.all([
-                        Utils.readFileAsync(`${cardPath}/gt_cur_freq_mhz`, true),
-                        Utils.readFileAsync(`${cardPath}/gt_max_freq_mhz`, true),
-                        Utils.readFileAsync(`${cardPath}/gt_min_freq_mhz`, true),
-                        Utils.readFileAsync(`${cardPath}/power/rc6_residency_ms`, true),
+                        readGt('gt_cur_freq_mhz', 'freq0/act_freq'),
+                        readGt('gt_max_freq_mhz', 'freq0/max_freq'),
+                        readGt('gt_min_freq_mhz', 'freq0/min_freq'),
+                        readGt('power/rc6_residency_ms', 'gtidle/idle_residency_ms'),
                         energyPath ? Utils.readFileAsync(energyPath, true) : Promise.resolve(''),
                         cpuTempPath ? Utils.readFileAsync(cpuTempPath, true) : Promise.resolve(''),
                     ]);
@@ -2467,6 +2649,7 @@ export default class GpuMonitor extends Monitor {
                 const activity = intelActivity(sample, previous?.rc6, rc6Value, elapsed);
                 gpu.activity.pipes = activity.pipes;
                 if(activity.GFX != null) gpu.activity.GFX = activity.GFX;
+                else if(asleep) gpu.activity.GFX = 0;
 
                 //Vram: an integrated GPU allocates from system memory, so the memory of
                 //its clients is a share of it and not of a VRAM of its own. A discrete GPU
@@ -2857,6 +3040,8 @@ export default class GpuMonitor extends Monitor {
         this.updateIntelGpuTasks.clear();
         this.updateIntelGpuTask?.cancel();
         this.updateIntelGpuTask = undefined as any;
+        this.updateAmdSysfsTask?.cancel();
+        this.updateAmdSysfsTask = undefined as any;
 
         super.destroy();
     }

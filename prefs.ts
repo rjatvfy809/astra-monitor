@@ -38,6 +38,7 @@ import Profiles from './src/prefs/profiles.js';
 import Visualization from './src/prefs/visualization.js';
 import Processors from './src/prefs/processors.js';
 import Gpu from './src/prefs/gpu.js';
+import Npu from './src/prefs/npu.js';
 import Memory from './src/prefs/memory.js';
 import Storage from './src/prefs/storage.js';
 import Network from './src/prefs/network.js';
@@ -58,6 +59,7 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
     private visualization!: Visualization;
     private processors!: Processors;
     private gpu!: Gpu;
+    private npu!: Npu;
     private memory!: Memory;
     private storage!: Storage;
     private network!: Network;
@@ -97,6 +99,7 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
                 this.visualization = undefined as any;
                 this.processors = undefined as any;
                 this.gpu = undefined as any;
+                this.npu = undefined as any;
                 this.memory = undefined as any;
                 this.storage = undefined as any;
                 this.network = undefined as any;
@@ -127,6 +130,7 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
             this.visualization = new Visualization(this);
             this.processors = new Processors(this);
             this.gpu = new Gpu(this);
+            this.npu = new Npu(this);
             this.memory = new Memory(this);
             this.storage = new Storage(this);
             this.network = new Network(this);
@@ -376,6 +380,48 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
                 this.activateItem(btn);
             }
         );*/
+
+        // NPU
+        let npuDefaultBtn: Adw.ActionRow | null = null;
+
+        const npu = PrefsUtils.addExpanderRow(
+            {
+                title: _('NPU'),
+                iconName: 'am-npu-symbolic',
+            },
+            monitorsGroup,
+            'menu',
+            expanded => {
+                if(expanded && npuDefaultBtn) {
+                    npuDefaultBtn.activate();
+                    if(npuDefaultBtn.get_mapped()) npuDefaultBtn.grab_focus();
+                }
+            }
+        );
+        npuDefaultBtn = PrefsUtils.addButtonRow(
+            {
+                title: _('General'),
+                tabs: 1,
+            },
+            npu,
+            btn => {
+                if(navigation.content !== this.npu.generalPage)
+                    navigation.set_content(this.npu.generalPage);
+                this.activateItem(btn);
+            }
+        );
+        PrefsUtils.addButtonRow(
+            {
+                title: _('Header'),
+                tabs: 1,
+            },
+            npu,
+            btn => {
+                if(navigation.content !== this.npu.headerPage)
+                    navigation.set_content(this.npu.headerPage);
+                this.activateItem(btn);
+            }
+        );
 
         // Memory
         let memoryDefaultBtn: Adw.ActionRow | null = null;
@@ -641,6 +687,10 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
             } else if(defaultCategory === 'gpu') {
                 if(gpu) {
                     gpu.activate();
+                }
+            } else if(defaultCategory === 'npu') {
+                if(npu) {
+                    npu.activate();
                 }
             } else if(defaultCategory === 'memory') {
                 if(memory) {

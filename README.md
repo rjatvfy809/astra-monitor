@@ -137,6 +137,27 @@ Astra Monitor works out of the box with no additional dependencies. However, som
     <img src="./screenshots/screenshot13.jpg" width="600px" alt="Screenshot13" />
 </p>
 
+### Supported systems and devices
+
+Astra Monitor runs on Linux desktops with GNOME Shell 45 or newer. When a tool is missing or limited, as on BusyBox based distributions such as Alpine or postmarketOS, basic data is read straight from `/sys` and `/proc`:
+
+| Missing tool | What is used instead |
+| --- | --- |
+| `lspci` | The PCI devices in `/sys`, with the names from `pci.ids` (`hwdata` package) when installed |
+| `ip` with JSON output | `/sys/class/net`, `ip -o addr` and `/proc/net/route` (IPv4 default routes) |
+| `ps` with sorting | `/proc` |
+
+| Device | Data source and limits |
+| --- | --- |
+| AMD GPU | `amdgpu_top`; without it `amdgpu` sysfs (no per-process list) |
+| NVIDIA GPU | `nvidia-smi` |
+| Intel GPU, `i915` driver | `intel_gpu_top`, with a sysfs fallback |
+| Intel GPU, `xe` driver | sysfs: clock and activity only |
+| AMD Ryzen AI NPU | `amdgpu` `gpu_metrics` version 3.0 (Ryzen AI 300 series and newer). Ryzen 7040/8040 NPUs don't publish their load |
+| Intel NPU | `intel_vpu` sysfs |
+
+GPUs that are not PCI devices (most ARM boards) are not listed.
+
 ### Libgtop
 
 If you want to use Libgtop as a data source you may need to install the `libgtop` package. This package is not required for the extension to work, but it is recommended for a better experience.
@@ -242,7 +263,7 @@ GPU monitoring is supported for AMD, NVIDIA and Intel GPUs.
 
 #### AMD GPUs
 
-For users with AMD GPUs (Discrete or Integrated), [amdgpu_top](https://github.com/Umio-Yasuno/amdgpu_top) is required to enable monitoring.
+For users with AMD GPUs (Discrete or Integrated), [amdgpu_top](https://github.com/Umio-Yasuno/amdgpu_top) is recommended. Without it, the activity, memory and sensors published by the `amdgpu` driver in sysfs are shown.
 
 ##### Ubuntu / Debian
 
@@ -359,7 +380,7 @@ _Note: This is an example configuration and may vary depending on your specific 
 
 ##### Limitations
 
--   GPUs using the newer `xe` driver (such as Lunar Lake and Battlemage) are not supported yet: `intel_gpu_top` does not support them, and they expose their data differently.
+-   GPUs using the newer `xe` driver (such as Lunar Lake and Battlemage) are not supported by `intel_gpu_top`: only their clock and activity, read from sysfs, are shown.
 -   On integrated GPUs, the memory shown is the system memory used by the processes on the GPU. Buffers shared between processes are counted for each of them, so it can be higher than the actual usage.
 -   On discrete GPUs, memory usage, temperature and power are not shown yet.
 

@@ -390,6 +390,91 @@
       <description>Show the GPU info in the menu</description>
     </key>
     
+    <!-- NPU -->
+    <key name="npu-header-show" type="b">
+      <default>false</default>
+      <summary>NPU Header</summary>
+      <description>Show the NPU header</description>
+    </key>
+    <key name="npu-update" type="d">
+      <default>2.0</default>
+      <summary>NPU Update Frequency</summary>
+      <description>Seconds between NPU statistics updates</description>
+      <range min="0.1" max="10"/>
+    </key>
+    <key name="npu-indicators-order" type="s">
+      <default>'""'</default>
+      <summary>NPU Indicators Order</summary>
+      <description>Order of the NPU header indicators</description>
+    </key>
+    <key name="npu-header-icon" type="b">
+      <default>true</default>
+      <summary>Show NPU Icon</summary>
+      <description>Show the NPU icon in the header</description>
+    </key>
+    <key name="npu-header-icon-custom" type="s">
+      <default>''</default>
+      <summary>NPU Custom Icon</summary>
+      <description>Custom icon name for the NPU header</description>
+    </key>
+    <key name="npu-header-icon-color" type="s">
+      <default>''</default>
+      <summary>NPU Icon Color</summary>
+      <description>Color of the NPU header icon</description>
+    </key>
+    <key name="npu-header-icon-alert-color" type="s">
+      <default>'rgba(235, 64, 52, 1)'</default>
+      <summary>NPU Icon Alert Color</summary>
+      <description>Color of the NPU header icon when in alert state</description>
+    </key>
+    <key name="npu-header-icon-size" type="i">
+      <default>18</default>
+      <summary>NPU Icon Size</summary>
+      <description>Size of the NPU header icon</description>
+      <range min="8" max="30"/>
+    </key>
+    <key name="npu-header-bars" type="b">
+      <default>false</default>
+      <summary>Show NPU Bar</summary>
+      <description>Show realtime bar of NPU usage</description>
+    </key>
+    <key name="npu-header-bars-color1" type="s">
+      <default>'rgba(29,172,214,1.0)'</default>
+      <summary>NPU Bar Color</summary>
+      <description>Color of the NPU realtime bar</description>
+    </key>
+    <key name="npu-header-graph" type="b">
+      <default>true</default>
+      <summary>Show NPU History Graph</summary>
+      <description>Show history graph of NPU usage</description>
+    </key>
+    <key name="npu-header-graph-color1" type="s">
+      <default>'rgba(29,172,214,1.0)'</default>
+      <summary>NPU Graph Color</summary>
+      <description>Color of the NPU history graph</description>
+    </key>
+    <key name="npu-header-graph-width" type="i">
+      <default>30</default>
+      <summary>NPU Graph Width</summary>
+      <description>Width of the NPU history graph</description>
+      <range min="10" max="500"/>
+    </key>
+    <key name="npu-header-percentage" type="b">
+      <default>true</default>
+      <summary>Show NPU Percentage</summary>
+      <description>Show NPU usage percentage</description>
+    </key>
+    <key name="npu-header-percentage-icon-alert-threshold" type="i">
+      <default>0</default>
+      <summary>NPU Icon Alert Threshold</summary>
+      <description>NPU usage percentage that sets the icon in alert state, 0 to disable</description>
+      <range min="0" max="100"/>
+    </key>
+    <key name="npu-header-tooltip" type="b">
+      <default>true</default>
+      <summary>Show NPU Tooltip</summary>
+      <description>Show tooltip on the NPU header</description>
+    </key>
     <!-- GPU -->
     <key name="gpu-header-show" type="b">
       <default>false</default>
