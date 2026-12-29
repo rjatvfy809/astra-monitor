@@ -27,6 +27,7 @@ import Utils from './src/utils/utils.js';
 
 import ProcessorMonitor from './src/processor/processorMonitor.js';
 import GpuMonitor from './src/gpu/gpuMonitor.js';
+import NpuMonitor from './src/npu/npuMonitor.js';
 import MemoryMonitor from './src/memory/memoryMonitor.js';
 import StorageMonitor from './src/storage/storageMonitor.js';
 import NetworkMonitor from './src/network/networkMonitor.js';
@@ -45,6 +46,7 @@ export default class AstraMonitorExtension extends Extension {
 
             ProcessorMonitor,
             GpuMonitor,
+            NpuMonitor,
             MemoryMonitor,
             StorageMonitor,
             NetworkMonitor,

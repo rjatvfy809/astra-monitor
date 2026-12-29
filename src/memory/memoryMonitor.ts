@@ -21,6 +21,7 @@
 import Config from '../config.js';
 import Utils from '../utils/utils.js';
 import Monitor from '../monitor.js';
+import { formatProcProcesses } from './procProcesses.js';
 import TopProcessesCache from '../utils/topProcessesCache.js';
 import CancellableTaskManager from '../utils/cancellableTaskManager.js';
 import PromiseValueHolder, { PromiseValueHolderStore } from '../utils/promiseValueHolder.js';
@@ -368,10 +369,11 @@ export default class MemoryMonitor extends Monitor {
         const processPromises = [];
 
         try {
-            const result = await Utils.runAsyncCommand(
-                'ps -eo pid,rss,%mem --sort=-%mem',
-                this.updateTopProcessesTask
-            );
+            const result =
+                (await Utils.runAsyncCommandOptional(
+                    'ps -eo pid,rss,%mem --sort=-%mem',
+                    this.updateTopProcessesTask
+                )) ?? (await this.listProcessesFromProc());
             if(result) {
                 let lines = result.split('\n');
                 lines.shift(); // Remove the first line (header)
@@ -434,6 +436,20 @@ export default class MemoryMonitor extends Monitor {
         this.topProcessesCache.updateNotSeen(seenPids);
         this.setUsageValue('topProcesses', topProcesses);
         return true;
+    }
+
+    private async listProcessesFromProc(): Promise<string> {
+        const entries = await Utils.listDirAsync('/proc', { folders: true, files: false });
+        const statuses = await Promise.all(
+            entries
+                .filter(entry => /^\d+$/.test(entry.name))
+                .map(async ({ name }) => ({
+                    pid: name,
+                    status: await Utils.readFileAsync(`/proc/${name}/status`, true),
+                }))
+        );
+        const meminfo = await Utils.readFileAsync('/proc/meminfo', true);
+        return formatProcProcesses(statuses, meminfo);
     }
 
     async updateTopProcessesGTop() {

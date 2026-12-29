@@ -31,6 +31,7 @@ import Config from './config.js';
 import CompactHeader from './compact.js';
 import ProcessorHeader from './processor/processorHeader.js';
 import GpuHeader from './gpu/gpuHeader.js';
+import NpuHeader from './npu/npuHeader.js';
 import MemoryHeader from './memory/memoryHeader.js';
 import StorageHeader from './storage/storageHeader.js';
 import NetworkHeader from './network/networkHeader.js';
@@ -40,6 +41,7 @@ import MenuBase from './menu.js';
 type Widget =
     | InstanceType<typeof ProcessorHeader>
     | InstanceType<typeof GpuHeader>
+    | InstanceType<typeof NpuHeader>
     | InstanceType<typeof MemoryHeader>
     | InstanceType<typeof StorageHeader>
     | InstanceType<typeof NetworkHeader>
@@ -172,6 +174,12 @@ export default GObject.registerClass(
                     const networkHeader = new NetworkHeader();
                     this.addHeaders('network', networkHeader);
                     (Main.panel as any).menuManager.addMenu(networkHeader.getMenu());
+                    continue;
+                }
+                if(monitor === 'npu') {
+                    const npuHeader = new NpuHeader();
+                    this.addHeaders('npu', npuHeader);
+                    (Main.panel as any).menuManager.addMenu(npuHeader.getMenu());
                     continue;
                 }
                 if(monitor === 'sensors') {

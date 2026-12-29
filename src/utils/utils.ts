@@ -25,6 +25,7 @@ import Config from '../config.js';
 import Signal from '../signal.js';
 import ProcessorMonitor from '../processor/processorMonitor.js';
 import GpuMonitor from '../gpu/gpuMonitor.js';
+import NpuMonitor from '../npu/npuMonitor.js';
 import MemoryMonitor from '../memory/memoryMonitor.js';
 import StorageMonitor, { BlockDevice } from '../storage/storageMonitor.js';
 import NetworkMonitor from '../network/networkMonitor.js';
@@ -33,6 +34,12 @@ import CancellableTaskManager from './cancellableTaskManager.js';
 import CommandSubprocess from './commandSubprocess.js';
 import CommandHelper from './commandHelper.js';
 import XMLParser from './xmlParser.js';
+import {
+    parseIpAddrOneline,
+    parseProcNetRoute,
+    sysfsInterface,
+} from '../network/networkSysfsUtils.js';
+import { PCI_IDS_PATHS, isDisplayPciClass, sysfsGpuInfo } from '../gpu/pciSysfsUtils.js';
 
 type GTop = typeof import('gi://GTop').default;
 
@@ -49,6 +56,7 @@ type UtilsInitProps = {
 
     ProcessorMonitor?: typeof ProcessorMonitor;
     GpuMonitor?: typeof GpuMonitor;
+    NpuMonitor?: typeof NpuMonitor;
     MemoryMonitor?: typeof MemoryMonitor;
     StorageMonitor?: typeof StorageMonitor;
     NetworkMonitor?: typeof NetworkMonitor;
@@ -143,7 +151,7 @@ export default class Utils {
     static logEncoder: TextEncoder | null = null;
     static truncateLogOnOpen = false;
 
-    static defaultMonitors = ['processor', 'gpu', 'memory', 'storage', 'network', 'sensors'];
+    static defaultMonitors = ['processor', 'gpu', 'npu', 'memory', 'storage', 'network', 'sensors'];
     static defaultIndicators = {
         processor: ['icon', 'bar', 'graph', 'percentage', 'frequency'],
         gpu: [
@@ -156,6 +164,7 @@ export default class Utils {
             'memory percentage',
             'memory value',
         ],
+        npu: ['icon', 'bar', 'graph', 'percentage'],
         memory: ['icon', 'bar', 'graph', 'percentage', 'value', 'free'],
         storage: ['icon', 'bar', 'percentage', 'value', 'free', 'IO bar', 'IO graph', 'IO speed'],
         network: ['icon', 'IO bar', 'IO graph', 'IO speed'],
@@ -168,6 +177,7 @@ export default class Utils {
 
     static processorMonitor: ProcessorMonitor;
     static gpuMonitor: GpuMonitor;
+    static npuMonitor: NpuMonitor;
     static memoryMonitor: MemoryMonitor;
     static storageMonitor: StorageMonitor;
     static networkMonitor: NetworkMonitor;
@@ -202,6 +212,7 @@ export default class Utils {
         /* eslint-disable no-shadow */
         ProcessorMonitor,
         GpuMonitor,
+        NpuMonitor,
         MemoryMonitor,
         StorageMonitor,
         NetworkMonitor,
@@ -228,6 +239,7 @@ export default class Utils {
 
         if(ProcessorMonitor) Utils.processorMonitor = new ProcessorMonitor();
         if(GpuMonitor) Utils.gpuMonitor = new GpuMonitor();
+        if(NpuMonitor) Utils.npuMonitor = new NpuMonitor();
         if(MemoryMonitor) Utils.memoryMonitor = new MemoryMonitor();
         if(StorageMonitor) Utils.storageMonitor = new StorageMonitor();
         if(NetworkMonitor) Utils.networkMonitor = new NetworkMonitor();
@@ -301,6 +313,7 @@ export default class Utils {
 
         Utils.processorMonitor = undefined as any;
         Utils.gpuMonitor = undefined as any;
+        Utils.npuMonitor = undefined as any;
         Utils.memoryMonitor = undefined as any;
         Utils.storageMonitor = undefined as any;
         Utils.networkMonitor = undefined as any;
@@ -335,6 +348,7 @@ export default class Utils {
         const monitors = [
             Utils.processorMonitor,
             Utils.gpuMonitor,
+            Utils.npuMonitor,
             Utils.memoryMonitor,
             Utils.storageMonitor,
             Utils.networkMonitor,
@@ -791,7 +805,15 @@ export default class Utils {
     }
 
     static canMonitorGpu(gpu: GpuInfo): boolean {
-        if(Utils.isAmdGpu(gpu)) return Utils.hasAmdGpuTop();
+        // AMD GPUs fall back to the amdgpu sysfs counters when amdgpu_top isn't installed
+        if(Utils.isAmdGpu(gpu))
+            return (
+                Utils.hasAmdGpuTop() ||
+                GLib.file_test(
+                    `/sys/bus/pci/devices/${Utils.getGpuUUID(gpu)}/gpu_busy_percent`,
+                    GLib.FileTest.EXISTS
+                )
+            );
         if(Utils.isNvidiaGpu(gpu)) return Utils.hasNvidiaSmi();
         // Intel GPUs always have a sysfs fallback: intel_gpu_top only adds activity and processes
         if(Utils.isIntelGpu(gpu)) return true;
@@ -1608,27 +1630,74 @@ export default class Utils {
         if(Utils.lspciPromise) return Utils.lspciPromise;
 
         Utils.lspciPromise = (async () => {
+            let gpus: GpuInfo[] = [];
+            let failed = false;
             try {
                 const path = await Utils.getLspciPathAsync();
-                if(path === false) {
-                    Utils.lspciCached = [];
-                    return Utils.lspciCached;
+                if(path !== false) {
+                    // Cannot use -mm because it doesn't show the driver and module
+                    const lspciOutput = await Utils.runAsyncCommand(`${path}lspci -nnk`);
+                    gpus = Utils.parseLspciGpuList(lspciOutput);
                 }
-
-                // Cannot use -mm because it doesn't show the driver and module
-                const lspciOutput = await Utils.runAsyncCommand(`${path}lspci -nnk`);
-                Utils.lspciCached = Utils.parseLspciGpuList(lspciOutput);
             } catch(e: any) {
                 Utils.log('Error getting GPUs list: ' + e.message);
-                return Utils.lspciCached ?? [];
+                failed = true;
             }
 
+            // no lspci, a different one (busybox) or a failed run
+            if(!gpus.length) gpus = await Utils.getSysfsGpusListAsync();
+
+            // don't cache an empty list after an error, so it's retried
+            if(failed && !gpus.length) return Utils.lspciCached ?? [];
+
+            Utils.lspciCached = gpus;
             return Utils.lspciCached;
         })().finally(() => {
             Utils.lspciPromise = undefined;
         });
 
         return Utils.lspciPromise;
+    }
+
+    private static async getSysfsGpusListAsync(): Promise<GpuInfo[]> {
+        const gpus: GpuInfo[] = [];
+        try {
+            const root = '/sys/bus/pci/devices';
+            const entries = await Utils.listDirAsync(root);
+            let pciIds: string | undefined;
+
+            for(const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+                const read = (file: string) =>
+                    Utils.readFileAsync(`${root}/${entry.name}/${file}`, true);
+
+                // eslint-disable-next-line no-await-in-loop
+                const pciClass = await read('class');
+                if(!isDisplayPciClass(pciClass)) continue;
+
+                if(pciIds === undefined) {
+                    const idsPath = PCI_IDS_PATHS.find(path =>
+                        GLib.file_test(path, GLib.FileTest.EXISTS)
+                    );
+                    // eslint-disable-next-line no-await-in-loop
+                    pciIds = idsPath ? await Utils.readFileAsync(idsPath, true) : '';
+                }
+
+                // eslint-disable-next-line no-await-in-loop
+                const [vendor, device, uevent] = await Promise.all([
+                    read('vendor'),
+                    read('device'),
+                    read('uevent'),
+                ]);
+                const gpu = sysfsGpuInfo(
+                    { address: entry.name, class: pciClass, vendor, device, uevent },
+                    pciIds
+                );
+                if(gpu) gpus.push(gpu);
+            }
+        } catch(e: any) {
+            Utils.log('Error getting GPUs list from sysfs: ' + e.message);
+        }
+        return gpus;
     }
 
     private static parseLspciGpuList(lspciOutput: string): GpuInfo[] {
@@ -2421,8 +2490,12 @@ export default class Utils {
 
         try {
             const path = await Utils.getIpPathAsync();
-            if(path === false) return devices;
-            const result = await Utils.runAsyncCommand(`${path}ip -d -j addr`, task);
+            const result =
+                path === false
+                    ? null
+                    : await Utils.runAsyncCommandOptional(`${path}ip -d -j addr`, task);
+            // no ip or no JSON support (busybox)
+            if(result === null) return await Utils.getSysfsNetworkInterfacesAsync(path, task);
             if(result) {
                 const json = JSON.parse(result);
 
@@ -2488,6 +2561,38 @@ export default class Utils {
         return devices;
     }
 
+    private static async getSysfsNetworkInterfacesAsync(
+        ipPath: string | false,
+        task?: CancellableTaskManager<boolean>
+    ): Promise<Map<string, InterfaceInfo>> {
+        const devices = new Map<string, InterfaceInfo>();
+        const output = await Utils.runAsyncCommandOptional(`${ipPath || ''}ip -o addr show`, task);
+        const addresses = parseIpAddrOneline(output ?? '');
+        const entries = await Utils.listDirAsync('/sys/class/net', { folders: true, files: false });
+
+        const promises = entries.map(async ({ name }) => {
+            const read = (file: string) =>
+                Utils.readFileAsync(`/sys/class/net/${name}/${file}`, true);
+            const [ifindex, flags, mtu, operstate, address, broadcast, type] = await Promise.all(
+                ['ifindex', 'flags', 'mtu', 'operstate', 'address', 'broadcast', 'type'].map(read)
+            );
+            const [carrier, speed, duplex] = await Promise.all(
+                ['carrier', 'speed', 'duplex'].map(read)
+            );
+            return sysfsInterface(
+                name,
+                // prettier-ignore
+                { ifindex, flags, mtu, operstate, address, broadcast, type, carrier, speed, duplex },
+                addresses.get(name)
+            );
+        });
+
+        const found = (await Promise.all(promises)).filter(device => device !== null);
+        for(const device of (found as InterfaceInfo[]).sort((a, b) => a.ifindex - b.ifindex))
+            devices.set(device.name, device);
+        return devices;
+    }
+
     static async getNetworkRoutesAsync(
         task?: CancellableTaskManager<boolean>
     ): Promise<RouteInfo[]> {
@@ -2495,8 +2600,19 @@ export default class Utils {
 
         try {
             const path = await Utils.getIpPathAsync();
-            if(path === false) return routes;
-            const result = await Utils.runAsyncCommand(`${path}ip -d -j route show default`, task);
+            const result =
+                path === false
+                    ? null
+                    : await Utils.runAsyncCommandOptional(
+                          `${path}ip -d -j route show default`,
+                          task
+                      );
+            // no ip or no JSON support (busybox)
+            if(result === null) {
+                const content = await Utils.readFileAsync('/proc/net/route', true);
+                const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+                return parseProcNetRoute(content, littleEndian);
+            }
             if(result) {
                 const json = JSON.parse(result);
                 for(const data of json) {
