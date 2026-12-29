@@ -115,6 +115,16 @@ Follow these simple steps:
 2. Search for "Astra Monitor".
 3. Click on the extension and follow the on-screen instructions to install.
 
+### From Source
+
+Run `install.sh` to build the extension from this repository and install it for the current user:
+
+```bash
+bash ./install.sh
+```
+
+It needs `glib-compile-schemas` and either TypeScript 5.6+ or `npx` (which downloads TypeScript). Translations are compiled by `po2mo.mjs`, so gettext isn't needed. The build skips type checking, so the npm development dependencies do not have to be installed. Log out and back in, then enable the extension.
+
 ### NixOS
 
 If you are using NixOS, you can install Astra Monitor adding the following to your `configuration.nix`:

@@ -18,8 +18,9 @@ if [ ! -f metadata.json ]; then
     exit 1
 fi
 
-PACKAGE_VERSION=$(jq -r '.version' metadata.json)
-PACKAGE_NAME=$(jq -r '.name' metadata.json)
+. ./metadata.sh
+PACKAGE_VERSION=$(metadata_field version)
+PACKAGE_NAME=$(metadata_field name)
 
 if [ -z "$PACKAGE_VERSION" ]; then
     log_message "Error: Unable to extract package version from metadata.json"
