@@ -220,7 +220,7 @@ export default GObject.registerClass(
 
         buildPercentage() {
             this.percentage = new St.Label({
-                text: Utils.zeroStr + '%',
+                text: Utils.zeroStr,
                 styleClass: 'astra-monitor-header-percentage3',
                 yAlign: Clutter.ActorAlign.CENTER,
             });
@@ -239,8 +239,8 @@ export default GObject.registerClass(
             if(!Config.get_boolean('npu-header-percentage')) return;
 
             const usage = Utils.npuMonitor.getCurrentValue('npuUsage');
-            if(!usage) this.percentage.text = '-%';
-            else this.percentage.text = usage.total.toFixed(0) + '%';
+            if(!usage) this.percentage.text = '-';
+            else this.percentage.text = usage.total.toFixed(0);
         }
 
         update() {
