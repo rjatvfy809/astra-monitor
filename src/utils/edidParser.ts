@@ -480,8 +480,7 @@ export class EdidParser {
             } else if(descriptor[3] === DESCRIPTOR_NAME) {
                 edid.modelName = EdidParser.getDescriptorText(descriptor);
             } else if(descriptor[3] === DESCRIPTOR_SERIAL) {
-                edid.serialNumber =
-                    EdidParser.getDescriptorText(descriptor) || edid.serialNumber;
+                edid.serialNumber = EdidParser.getDescriptorText(descriptor) || edid.serialNumber;
             }
         }
         return edid;

@@ -19,7 +19,8 @@ DIST_DIR="${EXTENSION_DIR}/dist"
 GNOME_VERSION=$(gnome-shell --version | grep -oP '\d+' | head -1)
 if [ "$GNOME_VERSION" -ge 49 ]; then
     # --devkit requires mutter-devkit (or mutter-dev-bin on Debian/Ubuntu)
-    if ! command -v mutter-devkit >/dev/null 2>&1; then
+    # GNOME Shell runs it from libexec, which is not in the PATH
+    if ! PATH="$PATH:/usr/libexec:/usr/lib" command -v mutter-devkit >/dev/null 2>&1; then
          log_message "Error: gnome-shell --devkit requires 'mutter-devkit' which is not installed."
          log_message "Please install it (e.g. 'sudo apt install mutter-dev-bin', 'sudo dnf install mutter' or 'nix-shell')"
          exit 1
@@ -107,9 +108,6 @@ cd ..
 # Clean up: remove the dist directory
 rm -rf "${DIST_DIR}"
 
-# Remove the packed extension
-rm "./$EXTENSION_NAME.shell-extension.zip"
-
 # Check if Xephyr on display :2 is already running
 if [ "$USE_XEPHYR" -eq 1 ]; then
     if ! ps ax | grep -v grep | grep "Xephyr.*$XEPHYR_DISPLAY" > /dev/null; then
@@ -123,9 +121,20 @@ fi
 
 # Enable the extension
 log_message "Enabling the extension..."
-extension_status=$(gnome-extensions info "$EXTENSION_NAME" | grep -i "state:")
-if [[ $extension_status == *"DISABLED"* ]]; then
-    gnome-extensions enable "$EXTENSION_NAME"
+extension_status=$(gnome-extensions info "$EXTENSION_NAME" 2>/dev/null | grep -i "state:")
+if [ -n "$extension_status" ]; then
+    if [[ $extension_status == *"DISABLED"* ]]; then
+        gnome-extensions enable "$EXTENSION_NAME"
+    fi
+else
+    # First install: the running session doesn't know the extension yet, but the nested one
+    # only reads the setting
+    enabled=$(gsettings get org.gnome.shell enabled-extensions)
+    if [[ $enabled == *"[]" ]]; then
+        gsettings set org.gnome.shell enabled-extensions "['$EXTENSION_NAME']"
+    elif [[ $enabled != *"'$EXTENSION_NAME'"* ]]; then
+        gsettings set org.gnome.shell enabled-extensions "${enabled%]}, '$EXTENSION_NAME']"
+    fi
 fi
 
 #export G_MESSAGES_DEBUG=all
