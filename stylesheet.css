@@ -225,11 +225,6 @@
     padding: 0.1em;
 }
 
-.astra-monitor-menu-subheader {
-    text-align: center;
-    font-size: 0.8em;
-}
-
 .astra-monitor-menu-label {
     font-size: 1em;
     padding: 0.05em 0.5em;
@@ -289,16 +284,6 @@
     text-align: center;
 }
 
-.astra-monitor-menu-value-left {
-    font-size: 1em;
-    padding: 0.05em 0.5em;
-    text-align: left;
-}
-
-.astra-monitor-menu-details {
-    font-size: 0.8em;
-}
-
 .astra-monitor-menu-label-warning {
     font-size: 0.85em;
     padding: 0 0.5em 0.5em 0.5em;
@@ -346,27 +331,9 @@
     text-align: center;
 }
 
-.astra-monitor-menu-mem-usage {
-    font-size: 0.8em;
-    text-align: right;
-    padding: 0.25em 0.5em 0.25em 0;
-    width: 4em;
-}
-
-.astra-monitor-menu-disk-activity {
-    font-size: 0.8em;
-    text-align: right;
-    padding: 0.25em 0.5em 0.25em 0;
-    width: 5em;
-}
-
 .astra-monitor-menu-uptime {
     font-size: 0.8em;
     text-align: center;
-}
-
-.astra-monitor-menu-details {
-    font-size: 0.8em;
 }
 
 .astra-monitor-menu-sub-header {

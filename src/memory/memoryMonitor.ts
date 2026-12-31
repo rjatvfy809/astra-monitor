@@ -116,10 +116,6 @@ export default class MemoryMonitor extends Monitor {
         this.updateSwapUsageTask?.cancel();
     }
 
-    override start() {
-        super.start();
-    }
-
     override stop() {
         super.stop();
         this.reset();
@@ -141,6 +137,7 @@ export default class MemoryMonitor extends Monitor {
         Config.connect(this, 'changed::memory-source-top-processes', () => {
             this.dataSources.topProcesses =
                 Config.get_string('memory-source-top-processes') ?? undefined;
+            this.updateTopProcessesTask.cancel();
             this.topProcessesCache.reset();
             this.resetUsageHistory('topProcesses');
         });
@@ -401,23 +398,15 @@ export default class MemoryMonitor extends Monitor {
                         (async () => {
                             let process = this.topProcessesCache.getProcess(pid);
                             if(!process) {
-                                try {
-                                    let fileContent = await Utils.readFileAsync(
-                                        `/proc/${pid}/cmdline`
-                                    );
-                                    fileContent =
-                                        fileContent ||
-                                        (await Utils.readFileAsync(`/proc/${pid}/comm`));
-                                    process = {
-                                        pid: pid,
-                                        exec: Utils.extractCommandName(fileContent),
-                                        cmd: fileContent,
-                                        notSeen: 0,
-                                    };
-                                    this.topProcessesCache.setProcess(process);
-                                } catch(e) {
-                                    return null;
-                                }
+                                const cmd = await Utils.readProcessCommandAsync(pid);
+                                if(!cmd) return null;
+                                process = {
+                                    pid,
+                                    exec: Utils.extractCommandName(cmd),
+                                    cmd,
+                                    notSeen: 0,
+                                };
+                                this.topProcessesCache.setProcess(process);
                             }
                             return { process, usage, percentage };
                         })()
@@ -492,7 +481,6 @@ export default class MemoryMonitor extends Monitor {
                 }
 
                 if(!cmd) {
-                    //Utils.log('cmd is null for pid: ' + pid);
                     continue;
                 }
 

@@ -186,9 +186,8 @@ export default class StorageMonitor extends Monitor {
 
     private topProcessesCache: TopProcessesCache;
     private diskChecks: Record<string, boolean>;
-    private sectorSizes: Record<string, number>;
     private ignored: string[];
-    private ignoredRegex: RegExp | null;
+    private ignoredRegex!: RegExp | null;
 
     private updateMountpointCache: CancellableTaskManager<boolean>;
 
@@ -206,8 +205,8 @@ export default class StorageMonitor extends Monitor {
 
     private dataSources!: StorageDataSources;
 
-    //private disksCacheFilled: boolean = false;
     private disksCache: Map<string, DiskInfo>;
+    private missingDisk?: { id: string; expiresAt: number };
 
     constructor() {
         super('Storage Monitor');
@@ -216,7 +215,6 @@ export default class StorageMonitor extends Monitor {
         this.topProcessesCache = new TopProcessesCache(this.updateFrequency);
 
         this.diskChecks = {};
-        this.sectorSizes = {};
 
         // Setup tasks
         this.updateMountpointCache = new CancellableTaskManager();
@@ -257,7 +255,7 @@ export default class StorageMonitor extends Monitor {
         });
 
         // Regex ignored devices
-        {
+        const updateIgnoredRegex = () => {
             const regex = Config.get_string('storage-ignored-regex');
             try {
                 if(regex === null || regex === '') this.ignoredRegex = null;
@@ -265,23 +263,13 @@ export default class StorageMonitor extends Monitor {
             } catch(e) {
                 this.ignoredRegex = null;
             }
-        }
+        };
 
         Config.connect(this, 'changed::storage-ignored-regex', () => {
             this.reset();
-
-            const regex = Config.get_string('storage-ignored-regex');
-            try {
-                if(regex === null || regex === '') this.ignoredRegex = null;
-                else this.ignoredRegex = new RegExp(`^${regex}$`, 'i');
-            } catch(e) {
-                this.ignoredRegex = null;
-            }
+            updateIgnoredRegex();
         });
-    }
-
-    get showConfig() {
-        return 'storage-header-show';
+        updateIgnoredRegex();
     }
 
     get updateFrequency() {
@@ -310,8 +298,8 @@ export default class StorageMonitor extends Monitor {
         this.updateStorageIOTask?.cancel();
         this.updateStorageInfoTask?.cancel();
 
-        //this.disksCacheFilled = false;
         this.disksCache?.clear();
+        this.missingDisk = undefined;
         this.usageDiskCache = undefined;
     }
 
@@ -333,10 +321,6 @@ export default class StorageMonitor extends Monitor {
             }
         }
         return storageMain;
-    }
-
-    override start() {
-        super.start();
     }
 
     override stop() {
@@ -395,7 +379,6 @@ export default class StorageMonitor extends Monitor {
         Config.connect(this, 'changed::storage-source-storage-usage', () => {
             this.dataSources.storageUsage =
                 Config.get_string('storage-source-storage-usage') ?? undefined;
-            //this.disksCacheFilled = false;
             this.disksCache.clear();
             this.resetUsageHistory('storageUsage');
         });
@@ -403,6 +386,7 @@ export default class StorageMonitor extends Monitor {
         Config.connect(this, 'changed::storage-source-top-processes', () => {
             this.dataSources.topProcesses =
                 Config.get_string('storage-source-top-processes') ?? undefined;
+            this.updateTopProcessesTask.cancel();
             this.topProcessesCache.reset();
             this.previousPidsIO = new Map();
             this.resetUsageHistory('topProcesses');
@@ -411,7 +395,6 @@ export default class StorageMonitor extends Monitor {
         Config.connect(this, 'changed::storage-source-storage-io', () => {
             this.dataSources.storageIO =
                 Config.get_string('storage-source-storage-io') ?? undefined;
-            //this.disksCacheFilled = false;
             this.disksCache.clear();
             this.previousStorageIO = {
                 bytesRead: -1,
@@ -531,14 +514,7 @@ export default class StorageMonitor extends Monitor {
 
             let run;
 
-            /**!
-             * GTop cannot be used until it's fixed:
-             * check the function content for more info
-             **/
-            // eslint-disable-next-line no-constant-condition
-            if(this.dataSources.storageIO === 'GTop' && false)
-                run = this.updateStorageIOGTop.bind(this, ...params);
-            else if(this.dataSources.storageIO === 'proc')
+            if(this.dataSources.storageIO === 'proc')
                 run = this.updateStorageIOProc.bind(this, ...params);
             else run = this.updateStorageIOAuto.bind(this, ...params);
 
@@ -598,7 +574,7 @@ export default class StorageMonitor extends Monitor {
 
             if(!disk || !disk.path) return false;
 
-            const path = disk.path.replace(/[^a-zA-Z0-9/-]/g, '');
+            const path = GLib.shell_quote(disk.path);
             const lsblkPath = await Utils.getLsblkPathAsync();
             if(lsblkPath === false) return false;
             const result = await Utils.runAsyncCommand(
@@ -612,6 +588,9 @@ export default class StorageMonitor extends Monitor {
                 if(json.blockdevices && json.blockdevices.length > 0) {
                     const usage = parseInt(json.blockdevices[0]['fsuse%'], 10);
                     const size = json.blockdevices[0]['size'];
+
+                    // Not mounted: the usage is unknown
+                    if(isNaN(usage)) return false;
 
                     this.pushDiskUsage(size, usage);
                     await this.cacheUsageDisk(mainDisk!, disk, size);
@@ -724,18 +703,14 @@ export default class StorageMonitor extends Monitor {
             if(!mainDisk) return false;
 
             const disk = await this.getCachedDisk(mainDisk);
-            const mountpoints = disk?.mountpoints;
-            if(
-                !mountpoints ||
-                mountpoints.length === 0 ||
-                (mountpoints.length === 1 && mountpoints[0] === '[SWAP]')
-            )
-                return false;
+            // Unmounted and swap devices have no filesystem to query
+            const mountpoints = disk?.mountpoints?.filter(m => m?.startsWith('/')) ?? [];
 
             const buf = new GTop.glibtop_fsusage();
-            let mnt = 0;
-            while(buf.blocks === 0 && mnt <= mountpoints.length)
-                GTop.glibtop_get_fsusage(buf, mountpoints[mnt++]);
+            for(const mountpoint of mountpoints) {
+                GTop.glibtop_get_fsusage(buf, mountpoint);
+                if(buf.blocks !== 0) break;
+            }
 
             if(buf.blocks === 0) return false;
 
@@ -753,18 +728,6 @@ export default class StorageMonitor extends Monitor {
             /* EMPTY */
         }
         return false;
-    }
-
-    async getSectorSizeAsync(device: string): Promise<number> {
-        if(this.sectorSizes[device] === undefined) {
-            const fileContents = await Utils.readFileAsync(
-                `/sys/block/${device}/queue/hw_sector_size`,
-                true
-            );
-            const sectorSize = parseInt(fileContents, 10);
-            this.sectorSizes[device] = isNaN(sectorSize) ? 512 : sectorSize;
-        }
-        return this.sectorSizes[device];
     }
 
     /**
@@ -789,10 +752,12 @@ export default class StorageMonitor extends Monitor {
     ): Promise<boolean> {
         /**!
          * GTop cannot be used until it's fixed:
-         * check the function content for more info
+         * - reading the mountpoints crashes the shell
+         *   https://gitlab.gnome.org/GNOME/gjs/-/issues/601
+         * - glibtop_get_fsusage is broken for NVMe disks
+         *   https://gitlab.gnome.org/GNOME/libgtop/-/issues/43
+         *   https://bugs.launchpad.net/ubuntu/+source/libgtop2/+bug/2025476
          **/
-        // eslint-disable-next-line no-constant-condition
-        if(Utils.GTop && false) return this.updateStorageIOGTop(detailed);
         return this.updateStorageIOProc(detailed, procDiskstats);
     }
 
@@ -809,9 +774,6 @@ export default class StorageMonitor extends Monitor {
         let devices: Map<string, DeviceStauts> | null = null;
         if(detailed) devices = new Map();
 
-        let lastSectorSize = -1;
-        const sectorSizePromises: Promise<number>[] = [];
-
         for(const device of procDiskstatsValue) {
             const fields = device.trim().split(/\s+/);
             if(fields.length < 10) continue;
@@ -824,44 +786,20 @@ export default class StorageMonitor extends Monitor {
 
             if(this.ignoredRegex !== null && this.ignoredRegex.test(deviceName)) continue;
 
-            const isPartition = !this.isDisk(deviceName);
-            if(!isPartition && this.sectorSizes[deviceName] === undefined)
-                sectorSizePromises.push(this.getSectorSizeAsync(deviceName));
-        }
+            // These sectors are always 512 bytes long, whatever the size of the device's own
+            const deviceBytesRead = parseInt(fields[5], 10) * 512;
+            const deviceBytesWritten = parseInt(fields[9], 10) * 512;
 
-        await Promise.all(sectorSizePromises);
+            devices?.set(deviceName, {
+                bytesRead: deviceBytesRead,
+                bytesWritten: deviceBytesWritten,
+            });
 
-        for(const device of procDiskstatsValue) {
-            const fields = device.trim().split(/\s+/);
-            if(fields.length < 10) continue;
-
-            const deviceName = fields[2];
-
-            if(deviceName.startsWith('loop')) continue;
-
-            if(this.ignored.includes(deviceName)) continue;
-
-            if(this.ignoredRegex !== null && this.ignoredRegex.test(deviceName)) continue;
-
-            const isPartition = !this.isDisk(deviceName);
-
-            const readSectors = parseInt(fields[5]);
-            const writtenSectors = parseInt(fields[9]);
-
-            // TODO: Ugly hack to get the sector size of a partition
-            if(!isPartition) lastSectorSize = this.sectorSizes[deviceName] ?? 512;
-
-            if(detailed && devices !== null) {
-                devices.set(deviceName, {
-                    bytesRead: readSectors * lastSectorSize,
-                    bytesWritten: writtenSectors * lastSectorSize,
-                });
-            }
-
-            // Filter partitions
-            if(!isPartition) {
-                bytesRead += readSectors * lastSectorSize;
-                bytesWritten += writtenSectors * lastSectorSize;
+            // Partitions, device mapper (LUKS, LVM) and RAID devices are backed by other
+            // disks, where their traffic is already counted. zram is backed by the memory
+            if(this.isDisk(deviceName) && !/^(dm-|md|zram)\d/.test(deviceName)) {
+                bytesRead += deviceBytesRead;
+                bytesWritten += deviceBytesWritten;
             }
         }
 
@@ -890,11 +828,14 @@ export default class StorageMonitor extends Monitor {
 
         {
             const interval = (now - this.previousStorageIO.time) / 1000000;
-            const bytesReadPerSec = Math.round(
-                (bytesRead - this.previousStorageIO.bytesRead) / interval
+            // The totals drop when a device is removed
+            const bytesReadPerSec = Math.max(
+                0,
+                Math.round((bytesRead - this.previousStorageIO.bytesRead) / interval)
             );
-            const bytesWrittenPerSec = Math.round(
-                (bytesWritten - this.previousStorageIO.bytesWritten) / interval
+            const bytesWrittenPerSec = Math.max(
+                0,
+                Math.round((bytesWritten - this.previousStorageIO.bytesWritten) / interval)
             );
             const totalBytesRead = bytesRead;
             const totalBytesWritten = bytesWritten;
@@ -925,11 +866,13 @@ export default class StorageMonitor extends Monitor {
             ] of devices) {
                 const previousData = this.previousDetailedStorageIO.devices.get(deviceName);
                 if(previousData) {
-                    const bytesReadPerSec = Math.round(
-                        (deviceBytesRead - previousData.bytesRead) / interval
+                    const bytesReadPerSec = Math.max(
+                        0,
+                        Math.round((deviceBytesRead - previousData.bytesRead) / interval)
                     );
-                    const bytesWrittenPerSec = Math.round(
-                        (deviceBytesWritten - previousData.bytesWritten) / interval
+                    const bytesWrittenPerSec = Math.max(
+                        0,
+                        Math.round((deviceBytesWritten - previousData.bytesWritten) / interval)
                     );
                     const totalBytesRead = deviceBytesRead;
                     const totalBytesWritten = deviceBytesWritten;
@@ -947,110 +890,6 @@ export default class StorageMonitor extends Monitor {
             this.pushUsageHistory('detailedStorageIO', finalData);
         }
         return true;
-    }
-
-    async updateStorageIOGTop(detailed: boolean): Promise<boolean> {
-        const GTop = Utils.GTop;
-        if(!GTop) return false;
-
-        /**!
-         * TODO:
-         * CANNOT USE GTOP MOUNTPOINTS BECAUSE IT CAUSES A SHELL SIGSEGV
-         * https://gitlab.gnome.org/GNOME/gjs/-/issues/601
-         */
-        /*try {
-            Utils.log('glibtop_mountlist');
-            
-            const buf = new GTop.glibtop_mountlist();
-            const mountlist = GTop.glibtop_get_mountlist(buf, 0);
-            
-            Utils.log('mountlist.length: ' + mountlist.length);
-            Utils.log('buf.number: ' + buf.number);
-            Utils.log('buf.size: ' + buf.size);
-            Utils.log('buf.total: ' + buf.total);
-            
-            for(const mount of mountlist) {
-                const devname = Utils.convertCharListToString(mount.devname);
-                const mountdir = Utils.convertCharListToString(mount.mountdir);
-                const type = Utils.convertCharListToString(mount.type);
-                
-                Utils.log(`devname: ${devname}, mountdir: ${mountdir}, type: ${type}`);
-            }
-        }
-        catch(e: any) {
-            Utils.error('Error updating storage IO', e);
-        }*/
-
-        /**!
-         * TODO:
-         * glibtop_get_fsusage is broken too for NVMe disks
-         * https://gitlab.gnome.org/GNOME/libgtop/-/issues/43
-         * and
-         * https://bugs.launchpad.net/ubuntu/+source/libgtop2/+bug/2025476
-         */
-        /*let bytesRead = 0;
-        let bytesWritten = 0;
-        
-        for(const disk of this.disksCache.values()) {
-            if(this.ignored.includes(disk.name))
-                continue;
-            
-            if(this.ignoredRegex !== null && this.ignoredRegex.test(disk.name))
-                continue;
-            
-            const mountpoints = disk.mountpoints;
-            if(!mountpoints || mountpoints.length === 0 || (mountpoints.length === 1 && mountpoints[0] === '[SWAP]'))
-                return false;
-            
-            let mnt = 0;
-            const buf = new GTop.glibtop_fsusage();
-            
-            while(buf.blocks === 0 && mnt <= mountpoints.length)
-                GTop.glibtop_get_fsusage(buf, mountpoints[mnt++]);
-            
-            Utils.log('------------');
-            Utils.log('glibtop_get_fsusage: ' + disk.path);
-            Utils.log('buf.blocks: ' + buf.blocks);
-            Utils.log('buf.read: ' + buf.read);
-            Utils.log('buf.write: ' + buf.write);
-            Utils.log('buf.block_size: ' + buf.block_size);
-            
-            if(buf.blocks === 0 || buf.block_size === 0 || (buf.read === 0 && buf.write === 0))
-                continue;
-            
-            bytesRead += buf.read * buf.block_size;
-            bytesWritten += buf.write * buf.block_size;
-        }
-        
-        Utils.log('bytesRead: ' + bytesRead);
-        Utils.log('bytesWritten: ' + bytesWritten);
-        
-        const now = GLib.get_monotonic_time();
-        
-        if(this.previousStorageIO.bytesRead === -1 || this.previousStorageIO.bytesWritten === -1 || this.previousStorageIO.time === -1) {
-            this.previousStorageIO.bytesRead = bytesRead;
-            this.previousStorageIO.bytesWritten = bytesWritten;
-            this.previousStorageIO.time = now;
-            return false;
-        }
-        
-        const interval = (now - this.previousStorageIO.time) / 1000000;
-        const bytesReadPerSec = Math.round((bytesRead - this.previousStorageIO.bytesRead) / interval);
-        const bytesWrittenPerSec = Math.round((bytesWritten - this.previousStorageIO.bytesWritten) / interval);
-        
-        this.previousStorageIO.bytesRead = bytesRead;
-        this.previousStorageIO.bytesWritten = bytesWritten;
-        this.previousStorageIO.time = now;
-        
-        this.pushUsageHistory('storageIO', {
-            bytesReadPerSec,
-            bytesWrittenPerSec
-        });*/
-
-        if(detailed) {
-            /* TODO: */
-        }
-        return false;
     }
 
     updateTopProcessesAuto(): Promise<boolean> {
@@ -1095,7 +934,6 @@ export default class StorageMonitor extends Monitor {
                 }
 
                 if(!cmd) {
-                    //Utils.log('cmd is null for pid: ' + pid);
                     continue;
                 }
 
@@ -1112,25 +950,23 @@ export default class StorageMonitor extends Monitor {
             const currentRead = io.disk_rbytes;
             const currentWrite = io.disk_wbytes;
 
+            const now = GLib.get_monotonic_time();
             const previous = this.previousPidsIO.get(pid);
             this.previousPidsIO.set(pid, {
                 read: currentRead,
                 write: currentWrite,
-                time: GLib.get_monotonic_time(),
+                time: now,
             });
 
             if(!previous) continue;
 
             const { read: previousRead, write: previousWrite, time: previousTime } = previous;
 
-            const read = Math.round(
-                (currentRead - previousRead) /
-                    ((GLib.get_monotonic_time() - previousTime) / 1000000)
-            );
-            const write = Math.round(
-                (currentWrite - previousWrite) /
-                    ((GLib.get_monotonic_time() - previousTime) / 1000000)
-            );
+            const elapsed = (now - previousTime) / 1000000;
+            if(elapsed <= 0) continue;
+
+            const read = Math.round((currentRead - previousRead) / elapsed);
+            const write = Math.round((currentWrite - previousWrite) / elapsed);
             if(read + write === 0) continue;
 
             topProcesses.push({ process, read, write });
@@ -1139,8 +975,9 @@ export default class StorageMonitor extends Monitor {
         topProcesses.sort((a, b) => b.read + b.write - (a.read + a.write));
         topProcesses.splice(StorageMonitor.TOP_PROCESSES_LIMIT);
 
+        const seen = new Set(seenPids);
         for(const pid of this.previousPidsIO.keys()) {
-            if(!seenPids.includes(pid)) this.previousPidsIO.delete(pid);
+            if(!seen.has(pid)) this.previousPidsIO.delete(pid);
         }
 
         this.topProcessesCache.updateNotSeen(seenPids);
@@ -1211,11 +1048,24 @@ export default class StorageMonitor extends Monitor {
 
     async getCachedDisk(device: string): Promise<DiskInfo | undefined> {
         if(this.disksCache.has(device)) return this.disksCache.get(device);
+        if(
+            this.missingDisk?.id === device &&
+            GLib.get_monotonic_time() < this.missingDisk.expiresAt
+        )
+            return undefined;
 
         const disks = await Utils.listDisksAsync(this.updateMountpointCache);
 
         const disk = disks.get(device);
-        if(!disk || !disk.mountpoints || disk.mountpoints.length === 0) return undefined;
+        if(!disk?.mountpoints?.some(m => m?.startsWith('/'))) {
+            // Unplugged or not mounted: look again later, but not at every update
+            this.missingDisk = {
+                id: device,
+                expiresAt:
+                    GLib.get_monotonic_time() + StorageMonitor.USAGE_DISK_CACHE_SECONDS * 1000000,
+            };
+            return undefined;
+        }
 
         this.disksCache.set(device, disk);
         return disk;
@@ -1245,22 +1095,16 @@ export default class StorageMonitor extends Monitor {
             if(result) {
                 const json = JSON.parse(result);
 
-                if(json.blockdevices && json.blockdevices.length > 0) {
-                    for(const device of json.blockdevices) {
-                        const id = device.id;
-                        const deviceInfo: BlockDeviceData = blockToInfo(device);
-                        map.set(id, deviceInfo);
-
-                        if(device.children && device.children.length > 0) {
-                            for(const child of device.children) {
-                                const childID = child.id;
-                                const childInfo: BlockDeviceData = blockToInfo(child);
-                                childInfo.parent = deviceInfo;
-                                map.set(childID, childInfo);
-                            }
-                        }
+                // Any depth: e.g. disk -> partition -> LUKS -> LVM
+                const addDevices = (blockdevices: any[], parent?: BlockDeviceData) => {
+                    for(const device of blockdevices) {
+                        const deviceInfo = blockToInfo(device);
+                        if(parent) deviceInfo.parent = parent;
+                        map.set(device.id, deviceInfo);
+                        addDevices(device.children ?? [], deviceInfo);
                     }
-                }
+                };
+                addDevices(json.blockdevices ?? []);
 
                 this.setUsageValue('storageInfo', map);
                 return true;
@@ -1302,7 +1146,6 @@ export default class StorageMonitor extends Monitor {
 
         this.disksCache = undefined as any;
         this.diskChecks = undefined as any;
-        this.sectorSizes = undefined as any;
 
         super.destroy();
     }

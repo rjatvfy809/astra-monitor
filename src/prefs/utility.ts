@@ -90,21 +90,20 @@ export default class Utility {
                 dialog.show();
 
                 dialog.connect('response', (subject, id) => {
-                    if(id === Gtk.ResponseType.OK) {
-                        const path = subject.get_file()?.get_path();
-                        if(!path) return;
-
-                        const file = Gio.file_new_for_path(path);
-                        const stream = file.replace(
-                            null,
-                            false,
-                            Gio.FileCreateFlags.REPLACE_DESTINATION,
-                            null
-                        );
-                        const settings = Config.exportSettings();
-                        const data: Uint8Array = new TextEncoder().encode(settings);
-                        stream.write_all(data, null);
-                        stream.close(null);
+                    const file = id === Gtk.ResponseType.OK ? subject.get_file() : null;
+                    if(file) {
+                        try {
+                            const settings = Config.exportSettings();
+                            file.replace_contents(
+                                new TextEncoder().encode(settings),
+                                null,
+                                false,
+                                Gio.FileCreateFlags.REPLACE_DESTINATION,
+                                null
+                            );
+                        } catch(e: any) {
+                            Utils.error('Error exporting settings', e);
+                        }
                     }
                     subject.destroy();
                 });
@@ -137,12 +136,8 @@ export default class Utility {
 
                 dialog.connect('response', (subject, id) => {
                     if(id === Gtk.ResponseType.OK) {
-                        try {
-                            const path = subject.get_file()?.get_path();
-                            if(!path) {
-                                throw new Error('No path');
-                            }
-
+                        const path = subject.get_file()?.get_path();
+                        if(path) {
                             Utils.readFileAsync(path)
                                 .then(data => {
                                     Config.importSettings(data);
@@ -150,8 +145,6 @@ export default class Utility {
                                 .catch(e => {
                                     Utils.error('Error running import settings', e);
                                 });
-                        } catch(e: any) {
-                            Utils.error('Error reading import settings file', e);
                         }
                     }
                     subject.destroy();
@@ -208,39 +201,6 @@ export default class Utility {
             'legacy-subprocess',
             group
         );
-        utilityPage.add(group);
-
-        group = new Adw.PreferencesGroup({ title: _('Experimental Features') });
-        // PrefsUtils.addSwitchRow(
-        //     {
-        //         title: _('PosixSpawn Subprocess'),
-        //         subtitle: _(
-        //             'Experimental posix_spawn() subprocess monitoring.\n' +
-        //                 'This might help with UI performance issues.'
-        //         ),
-        //     },
-        //     {
-        //         watch: 'experimental-features',
-        //         get: () => {
-        //             const features = Config.get_json('experimental-features');
-        //             return features?.includes('ps_subprocess') ?? false;
-        //         },
-        //         set: (value: boolean) => {
-        //             const features = Config.get_json('experimental-features');
-        //             if(value) {
-        //                 if(!features?.includes('ps_subprocess')) {
-        //                     features.push('ps_subprocess');
-        //                 }
-        //             } else {
-        //                 if(features?.includes('ps_subprocess')) {
-        //                     features.splice(features.indexOf('ps_subprocess'), 1);
-        //                 }
-        //             }
-        //             Config.set('experimental-features', features, 'json');
-        //         },
-        //     },
-        //     group
-        // );
         utilityPage.add(group);
 
         return utilityPage;

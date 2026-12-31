@@ -336,6 +336,8 @@ type NvidiaInfoRaw = {
     gpu_power_readings?: {
         power_state?: NvidiaField;
         power_draw?: NvidiaField;
+        average_power_draw?: NvidiaField;
+        instant_power_draw?: NvidiaField;
         current_power_limit?: NvidiaField;
         requested_power_limit?: NvidiaField;
         default_power_limit?: NvidiaField;
@@ -1001,14 +1003,14 @@ export default class GpuMonitor extends Monitor {
 
                 // Vram
                 if(gpuInfo.VRAM) {
-                    const toalData = gpuInfo.VRAM['Total VRAM'];
-                    if(toalData && toalData.value && toalData.unit) {
-                        const total = Utils.convertToBytes(toalData.value, toalData.unit);
+                    const totalData = gpuInfo.VRAM['Total VRAM'];
+                    if(totalData && totalData.value && totalData.unit) {
+                        const total = Utils.convertToBytes(totalData.value, totalData.unit);
                         if(total >= 0) gpu.vram.total = total;
                     }
 
                     const usedData = gpuInfo.VRAM['Total VRAM Usage'];
-                    if(usedData && usedData.value && usedData.unit) {
+                    if(usedData && usedData.value != null && usedData.unit) {
                         const used = Utils.convertToBytes(usedData.value, usedData.unit);
                         if(used >= 0) gpu.vram.used = used;
                     }
@@ -1436,7 +1438,7 @@ export default class GpuMonitor extends Monitor {
                 'ecc_errors',
                 'voltage',
             ]);
-            if(!xml.nvidia_smi_log) return;
+            if(!xml?.nvidia_smi_log) return;
 
             let gpuInfoList: NvidiaInfoRaw[] = xml.nvidia_smi_log.gpu;
             if(!gpuInfoList || gpuInfoList.length === 0) return;
@@ -1668,49 +1670,46 @@ export default class GpuMonitor extends Monitor {
                             if(pwrObject && pwrObject.text) romData.push(`PWR: ${pwrObject.text}`);
                             gpu.info.pipes.push({ name, data: romData.join('\n') });
                         }
+                    }
 
-                        const gspFirmwareVersion = GpuMonitor.nvidiaToGenericField(
-                            gpuInfo.gsp_firmware_version,
+                    const gspFirmwareVersion = GpuMonitor.nvidiaToGenericField(
+                        gpuInfo.gsp_firmware_version,
+                        true
+                    );
+                    if(gspFirmwareVersion && gspFirmwareVersion.text)
+                        gpu.info.pipes.push({
+                            name: 'GSP Firmware Version',
+                            data: gspFirmwareVersion.text,
+                        });
+
+                    if(gpuInfo.gpu_virtualization_mode) {
+                        const virtualizationMode = GpuMonitor.nvidiaToGenericField(
+                            gpuInfo.gpu_virtualization_mode.virtualization_mode,
                             true
                         );
-                        if(gspFirmwareVersion && gspFirmwareVersion.text)
+                        const hostVgpuMode = GpuMonitor.nvidiaToGenericField(
+                            gpuInfo.gpu_virtualization_mode.host_vgpu_mode,
+                            true
+                        );
+
+                        if(virtualizationMode && virtualizationMode.text)
                             gpu.info.pipes.push({
-                                name: 'GSP Firmware Version',
-                                data: gspFirmwareVersion.text,
+                                name: 'Virtualization Mode',
+                                data: virtualizationMode.text,
                             });
-
-                        if(gpuInfo.gpu_virtualization_mode) {
-                            const virtualizationMode = GpuMonitor.nvidiaToGenericField(
-                                gpuInfo.gpu_virtualization_mode.virtualization_mode,
-                                true
-                            );
-                            const hostVgpuMode = GpuMonitor.nvidiaToGenericField(
-                                gpuInfo.gpu_virtualization_mode.host_vgpu_mode,
-                                true
-                            );
-
-                            if(virtualizationMode && virtualizationMode.text)
-                                gpu.info.pipes.push({
-                                    name: 'Virtualization Mode',
-                                    data: virtualizationMode.text,
-                                });
-                            if(hostVgpuMode && hostVgpuMode.text)
-                                gpu.info.pipes.push({
-                                    name: 'Host VGPU Mode',
-                                    data: hostVgpuMode.text,
-                                });
-                        }
-
-                        const computeMode = GpuMonitor.nvidiaToGenericField(
-                            gpuInfo.compute_mode,
-                            true
-                        );
-                        if(computeMode && computeMode.text)
+                        if(hostVgpuMode && hostVgpuMode.text)
                             gpu.info.pipes.push({
-                                name: 'Compute Mode',
-                                data: computeMode.text,
+                                name: 'Host VGPU Mode',
+                                data: hostVgpuMode.text,
                             });
                     }
+
+                    const computeMode = GpuMonitor.nvidiaToGenericField(gpuInfo.compute_mode, true);
+                    if(computeMode && computeMode.text)
+                        gpu.info.pipes.push({
+                            name: 'Compute Mode',
+                            data: computeMode.text,
+                        });
 
                     this.infoPipesCaches.set(id, {
                         pipes: gpu.info.pipes,
@@ -1720,9 +1719,11 @@ export default class GpuMonitor extends Monitor {
 
                 // Vram
                 if(gpuInfo.fb_memory_usage) {
-                    const toalData = GpuMonitor.nvidiaToGenericField(gpuInfo.fb_memory_usage.total);
-                    if(toalData && toalData.value && toalData.unit)
-                        gpu.vram.total = Utils.convertToBytes(toalData.value, toalData.unit);
+                    const totalData = GpuMonitor.nvidiaToGenericField(
+                        gpuInfo.fb_memory_usage.total
+                    );
+                    if(totalData && totalData.value && totalData.unit)
+                        gpu.vram.total = Utils.convertToBytes(totalData.value, totalData.unit);
 
                     const usedData = GpuMonitor.nvidiaToGenericField(gpuInfo.fb_memory_usage.used);
                     if(usedData && usedData.value != null && usedData.unit)
@@ -1752,11 +1753,11 @@ export default class GpuMonitor extends Monitor {
                     let total: number | undefined;
                     let used: number | undefined;
 
-                    const toalData = GpuMonitor.nvidiaToGenericField(
+                    const totalData = GpuMonitor.nvidiaToGenericField(
                         gpuInfo.bar1_memory_usage.total
                     );
-                    if(toalData && toalData.value && toalData.unit)
-                        total = Utils.convertToBytes(toalData.value, toalData.unit);
+                    if(totalData && totalData.value && totalData.unit)
+                        total = Utils.convertToBytes(totalData.value, totalData.unit);
 
                     const usedData = GpuMonitor.nvidiaToGenericField(
                         gpuInfo.bar1_memory_usage.used
@@ -1777,11 +1778,11 @@ export default class GpuMonitor extends Monitor {
                     let total: number | undefined;
                     let used: number | undefined;
 
-                    const toalData = GpuMonitor.nvidiaToGenericField(
+                    const totalData = GpuMonitor.nvidiaToGenericField(
                         gpuInfo.cc_protected_memory_usage.total
                     );
-                    if(toalData && toalData.value && toalData.unit)
-                        total = Utils.convertToBytes(toalData.value, toalData.unit);
+                    if(totalData && totalData.value && totalData.unit)
+                        total = Utils.convertToBytes(totalData.value, totalData.unit);
 
                     const usedData = GpuMonitor.nvidiaToGenericField(
                         gpuInfo.cc_protected_memory_usage.used
@@ -1867,11 +1868,11 @@ export default class GpuMonitor extends Monitor {
                         };
 
                         for(const pipe of a.pipes) {
-                            aPoints = calculatePoints(pipe);
+                            aPoints += calculatePoints(pipe);
                         }
 
                         for(const pipe of b.pipes) {
-                            bPoints = calculatePoints(pipe);
+                            bPoints += calculatePoints(pipe);
                         }
 
                         return bPoints - aPoints;
@@ -2106,9 +2107,15 @@ export default class GpuMonitor extends Monitor {
                         });
                     }
 
-                    const powerDraw = GpuMonitor.nvidiaToGenericField(
-                        gpuInfo.gpu_power_readings.power_draw
-                    );
+                    // Recent drivers split it in an average and an instant value
+                    const powerDraw =
+                        GpuMonitor.nvidiaToGenericField(gpuInfo.gpu_power_readings.power_draw) ??
+                        GpuMonitor.nvidiaToGenericField(
+                            gpuInfo.gpu_power_readings.average_power_draw
+                        ) ??
+                        GpuMonitor.nvidiaToGenericField(
+                            gpuInfo.gpu_power_readings.instant_power_draw
+                        );
                     if(powerDraw && powerDraw.value != null && powerDraw.unit) {
                         addSensor({
                             category: 'Power',
@@ -3008,19 +3015,10 @@ export default class GpuMonitor extends Monitor {
 
         const cardsList = await Utils.listDirAsync('/sys/class/drm');
 
-        const cards: { name: string; pathPromise: Promise<string> }[] = [];
-
-        for(const card of cardsList) {
-            if(card.isFolder && /^card[0-9]+$/.test(card.name)) {
-                const promise = Utils.runAsyncCommand(
-                    `readlink -f /sys/class/drm/${card.name}/device`
-                );
-                cards.push({ name: card.name, pathPromise: promise });
-            }
-        }
-
-        const results = await Promise.all(cards.map(card => card.pathPromise));
-        const pciRegex = /([0-9a-fA-F]{4}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-9])/gm;
+        const cards = cardsList
+            .filter(card => card.isFolder && /^card[0-9]+$/.test(card.name))
+            .map(card => card.name);
+        const pciRegex = /([0-9a-fA-F]{4}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-9])$/;
 
         async function readDisplayFiles(
             displayName: string,
@@ -3034,7 +3032,6 @@ export default class GpuMonitor extends Monitor {
                 )
                     .then((content: string) => ({ [file]: content.trim() }))
                     .catch(_e => {
-                        //Utils.log(`Error reading /sys/class/drm/${displayName}/${file}`, e);
                         return { [file]: 'unknown' };
                     })
             );
@@ -3044,24 +3041,24 @@ export default class GpuMonitor extends Monitor {
 
         const displayDataPromises: Array<Promise<DisplayData>> = [];
 
-        for(let i = 0; i < cards.length; i++) {
-            const cardName = cards[i].name;
-            const result = results[i];
+        for(const cardName of cards) {
+            let devicePath: string | null = null;
+            try {
+                devicePath = GLib.file_read_link(`/sys/class/drm/${cardName}/device`);
+            } catch(_e) {
+                /* virtual cards have no device */
+            }
 
-            const matches = Array.from(result.matchAll(pciRegex));
-            if(matches.length > 0) {
-                const lastMatch = matches[matches.length - 1];
+            // The link of a PCI card ends with its address
+            const lastMatch = devicePath?.match(pciRegex);
+            if(lastMatch) {
                 const pciBus = lastMatch[1];
                 const pciAddress = lastMatch[2];
                 const pciPort = lastMatch[3];
                 const pciFunction = lastMatch[4];
 
                 for(const display of cardsList) {
-                    if(
-                        display.isFolder &&
-                        display.name.startsWith(cardName) &&
-                        display.name !== cardName
-                    ) {
+                    if(display.isFolder && display.name.startsWith(`${cardName}-`)) {
                         const connectorName = display.name.replace(`${cardName}-`, '');
 
                         const filesToRead = ['status', 'enabled', 'edid'];
@@ -3078,7 +3075,7 @@ export default class GpuMonitor extends Monitor {
                                 connector: connectorName,
                                 status: files.status,
                                 enabled: files.enabled === 'enabled',
-                                edid: EdidParser.parseEdid(files.edid) ?? null,
+                                edid: EdidParser.parseEdid(files.edid),
                             } as DisplayData;
                         });
 
@@ -3109,6 +3106,8 @@ export default class GpuMonitor extends Monitor {
         this.updateIntelGpuTask = undefined as any;
         this.updateAmdSysfsTask?.cancel();
         this.updateAmdSysfsTask = undefined as any;
+        this.updateDisplaysTask?.cancel();
+        this.updateDisplaysTask = undefined as any;
 
         super.destroy();
     }

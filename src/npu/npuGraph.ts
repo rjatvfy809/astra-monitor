@@ -22,8 +22,6 @@ import GObject from 'gi://GObject';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
-import { gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
-
 import GraphBase, { CairoContext, GraphProps } from '../graph.js';
 import Config from '../config.js';
 import Utils, { Color } from '../utils/utils.js';
@@ -39,8 +37,6 @@ export default GObject.registerClass(
         private axis100Label?: St.Label;
         private axis50Label?: St.Label;
         private axis0Label?: St.Label;
-        private thenLabel?: St.Label;
-        private nowLabel?: St.Label;
 
         constructor(params: GraphProps) {
             super(params);
@@ -98,15 +94,7 @@ export default GObject.registerClass(
             this.axis0Label = new St.Label({ text: '0%', yAlign: Clutter.ActorAlign.END });
             this.historyGrid.attach(this.axis0Label, 2, 2, 1, 1);
 
-            const seconds = Utils.npuMonitor.historyLength * Config.get_double('npu-update');
-            const limitInMins = seconds / 60;
-            const startLabel = (ngettext('%d min ago', '%d mins ago', limitInMins) as any).format(
-                limitInMins
-            );
-            this.thenLabel = new St.Label({ text: startLabel });
-            this.historyGrid.attach(this.thenLabel, 0, 3, 1, 1);
-            this.nowLabel = new St.Label({ text: _('now') });
-            this.historyGrid.attach(this.nowLabel, 1, 3, 1, 1);
+            this.addTimeLabels(Utils.npuMonitor.historyLength, 'npu-update');
         }
 
         repaint() {

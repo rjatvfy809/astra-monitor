@@ -11,21 +11,10 @@ log_message() {
 }
 
 # Paths and filenames
-EXTENSION_DIR=$(dirname "$0") # Assumes pack.sh is in the main directory
+EXTENSION_DIR=$(dirname "$(realpath "$0")")
+cd "$EXTENSION_DIR" || exit 1
 DIST_DIR="${EXTENSION_DIR}/dist"
 EXTENSION_NAME="monitor@astraext.github.io"
-
-# Read VERSION from metadata.json
-if [ -f "${EXTENSION_DIR}/metadata.json" ]; then
-    VERSION=$(grep '"version"' "${EXTENSION_DIR}/metadata.json" | grep -o '[0-9]*')
-    if [ -z "$VERSION" ]; then
-        log_message "Version not found in metadata.json"
-        exit 1
-    fi
-else
-    log_message "metadata.json not found. Aborting."
-    exit 1
-fi
 
 # Run schemas.sh
 if [ -f "${EXTENSION_DIR}/schemas.sh" ]; then
@@ -39,11 +28,11 @@ fi
 # Remove the previous build if any
 rm -rf "monitor@astraext.github.io.shell-extension.zip"
 
-# Clean up build directory
-rm -r "build"
-
 # Check if tsc is installed
 command -v tsc >/dev/null 2>&1 || { log_message "Error: tsc is required but it's not installed. Aborting."; exit 1; }
+
+# Clean up build and dist directories
+rm -rf build "$DIST_DIR"
 
 # Compile TypeScript
 log_message "Building typescript files..."
@@ -81,7 +70,7 @@ mkdir -p "$DIST_DIR"
 cp -r "${EXTENSION_DIR}/build/"* "${DIST_DIR}/"
 
 # Files and directories to include
-INCLUDE_FILES="metadata.json stylesheet.css README.md RELEASES.md LICENSE schemas icons po"
+INCLUDE_FILES="metadata.json stylesheet.css README.md RELEASES.md LICENSE schemas icons po ROADMAP.md COMPARISON.md"
 
 # Copy files to dist directory
 for file in $INCLUDE_FILES; do

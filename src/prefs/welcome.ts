@@ -54,7 +54,7 @@ export default class Welcome {
     }
 
     private getWelcomePage() {
-        const visualizationPage = new Adw.PreferencesPage({});
+        const welcomePage = new Adw.PreferencesPage({});
 
         let group = new Adw.PreferencesGroup({ title: _('Dependencies') });
         const dependenciesGroup = group;
@@ -243,7 +243,7 @@ export default class Welcome {
             .catch((e: any) => {
                 Utils.error('Error checking file dependencies', e);
             });
-        visualizationPage.add(group);
+        welcomePage.add(group);
 
         group = new Adw.PreferencesGroup({ title: _('Support Us') });
 
@@ -262,7 +262,7 @@ export default class Welcome {
             'https://www.patreon.com/AstraExt',
             group
         );
-        visualizationPage.add(group);
-        return visualizationPage;
+        welcomePage.add(group);
+        return welcomePage;
     }
 }

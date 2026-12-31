@@ -46,15 +46,20 @@ type InterfaceDeviceInfo = {
     wirelessLabel: St.Label;
 };
 
-type NetworkActivityPopup = MenuBase & {
-    totalUploadedValueLabel?: St.Label;
-    totalDownloadedValueLabel?: St.Label;
+type Row = { label: St.Label; value: St.Label };
 
-    packetsUploadedValueLabel?: St.Label;
-    packetsDownloadedValueLabel?: St.Label;
+/** Total transferred data of the whole network or of a single interface */
+type TotalsPopup = MenuBase & {
+    totals: Record<'upload' | 'download', Record<'bytes' | 'packets' | 'errors', St.Label>>;
+};
 
-    errorsUploadValueLabel?: St.Label;
-    errorsDownloadValueLabel?: St.Label;
+type NetworkTotals = {
+    totalBytesUploaded?: number;
+    totalBytesDownloaded?: number;
+    packetsUploaded?: number;
+    packetsDownloaded?: number;
+    errorsUpload?: number;
+    errorsDownload?: number;
 };
 
 type TopProcess = {
@@ -84,101 +89,52 @@ type TopProcessesPopup = MenuBase & {
     processes?: Map<number, TopProcess>;
 };
 
+type RouteKey =
+    | 'metric'
+    | 'device'
+    | 'gateway'
+    | 'type'
+    | 'destination'
+    | 'protocol'
+    | 'scope'
+    | 'flags';
+
 type RoutesPopup = MenuBase & {
-    routes: {
-        titleLabel: St.Label;
-        metricLabel: St.Label;
-        metricValue: St.Label;
-        typeLabel: St.Label;
-        typeValue: St.Label;
-        deviceLabel: St.Label;
-        deviceValue: St.Label;
-        destinationLabel: St.Label;
-        destinationValue: St.Label;
-        gatewayLabel: St.Label;
-        gatewayValue: St.Label;
-        protocolLabel: St.Label;
-        protocolValue: St.Label;
-        scopeLabel: St.Label;
-        scopeValue: St.Label;
-        flagsLabel: St.Label;
-        flagsValue: St.Label;
-    }[];
+    routes: { title: St.Label; rows: Record<RouteKey, Row> }[];
 };
+
+type DeviceInfoKey =
+    | 'name'
+    | 'altnames'
+    | 'ifindex'
+    | 'address'
+    | 'group'
+    | 'speed'
+    | 'duplex'
+    | 'mtu'
+    | 'txqlen'
+    | 'linkType'
+    | 'operstate'
+    | 'qdisc'
+    | 'parent';
 
 type DeviceInfoPopup = MenuBase & {
-    nameValue?: St.Label;
-    altNamesLabel?: St.Label;
-    altNamesValue?: St.Label;
-    ifindexLabel?: St.Label;
-    ifindexValue?: St.Label;
-    macAddressLabel?: St.Label;
-    macAddressValue?: St.Label;
-    groupLabel?: St.Label;
-    groupValue?: St.Label;
-    speedLabel?: St.Label;
-    speedValue?: St.Label;
-    duplexLabel?: St.Label;
-    duplexValue?: St.Label;
-    mtuLabel?: St.Label;
-    mtuValue?: St.Label;
-    txQueueLabel?: St.Label;
-    txQueueValue?: St.Label;
-    linkTypeLabel?: St.Label;
-    linkTypeValue?: St.Label;
-    operStateLabel?: St.Label;
-    operStateValue?: St.Label;
-    qdiscLabel?: St.Label;
-    qdiscValue?: St.Label;
-    parentLabel?: St.Label;
-    parentValue?: St.Label;
+    rows: Record<DeviceInfoKey, Row>;
 };
+
+type AddressKey = 'family' | 'local' | 'prefixlen' | 'broadcast' | 'scope';
 
 type DeviceAddressesPopup = MenuBase & {
-    addresses: {
-        labelValue: St.Label;
-        familyLabel: St.Label;
-        familyValue: St.Label;
-        localLabel: St.Label;
-        localValue: St.Label;
-        prefixlenLabel: St.Label;
-        prefixlenValue: St.Label;
-        broadcastLabel: St.Label;
-        broadcastValue: St.Label;
-        scopeLabel: St.Label;
-        scopeValue: St.Label;
-    }[];
+    addresses: { title: St.Label; rows: Record<AddressKey, Row> }[];
 };
 
-type DeviceTotalsPopup = MenuBase & {
-    totalUploadedValueLabel?: St.Label;
-    totalDownloadedValueLabel?: St.Label;
-    packetsUploadedValueLabel?: St.Label;
-    packetsDownloadedValueLabel?: St.Label;
-    errorsUploadValueLabel?: St.Label;
-    errorsDownloadValueLabel?: St.Label;
-};
+type WirelessKey = Exclude<keyof NetworkWirelessInfo, 'name'>;
 
 type DeviceWirelessPopup = MenuBase & {
-    IEEELabel?: St.Label;
-    IEEEValue?: St.Label;
-    SSIDLabel?: St.Label;
-    SSIDValue?: St.Label;
-    modeLabel?: St.Label;
-    modeValue?: St.Label;
-    frequencyLabel?: St.Label;
-    frequencyValue?: St.Label;
-    accessPointLabel?: St.Label;
-    accessPointValue?: St.Label;
-    bitRateLabel?: St.Label;
-    bitRateValue?: St.Label;
-    txPowerLabel?: St.Label;
-    txPowerValue?: St.Label;
-    linkQualityLabel?: St.Label;
-    linkQualityValue?: St.Label;
-    signalLevelLabel?: St.Label;
-    signalLevelValue?: St.Label;
+    rows: Record<WirelessKey, Row>;
 };
+
+const IDLE_ARROW_STYLE = 'color:rgba(255,255,255,0.5);';
 
 // eslint-disable-next-line no-shadow
 enum RefreshStatus {
@@ -188,8 +144,7 @@ enum RefreshStatus {
 }
 
 export default class NetworkMenu extends MenuBase {
-    /*private networkSectionLabel!: St.Label;*/
-    private networkActivityPopup!: NetworkActivityPopup;
+    private networkActivityPopup!: TotalsPopup;
 
     private graph!: InstanceType<typeof NetworkGraph>;
     private totalUploadSpeedValueLabel!: St.Label;
@@ -224,7 +179,7 @@ export default class NetworkMenu extends MenuBase {
     private devices!: Map<string, InterfaceDeviceInfo>;
     private devicesInfoPopup!: Map<string, DeviceInfoPopup>;
     private devicesAddressesPopup!: Map<string, DeviceAddressesPopup>;
-    private devicesTotalsPopup!: Map<string, DeviceTotalsPopup>;
+    private devicesTotalsPopup!: Map<string, TotalsPopup>;
     private devicesWirelessPopup!: Map<string, DeviceWirelessPopup>;
 
     private updateTimer: number = 0;
@@ -233,7 +188,7 @@ export default class NetworkMenu extends MenuBase {
     constructor(sourceActor: St.Widget, arrowAlignment: number, arrowSide: St.Side) {
         super(sourceActor, arrowAlignment, { name: 'Network Menu', arrowSide });
 
-        /*this.networkSectionLabel = */ this.addMenuSection(_('Network'));
+        this.addMenuSection(_('Network'));
         this.createActivitySection();
         this.createTopProcessesSection();
         this.createPublicIps();
@@ -306,7 +261,11 @@ export default class NetworkMenu extends MenuBase {
         });
         grid.addToGrid(MenuBase.createLoadingValue(this.totalDownloadSpeedValueLabel));
 
-        this.createActivityPopup(hoverButton);
+        this.networkActivityPopup = this.createTotalsPopup(
+            hoverButton,
+            _('Upload Activity'),
+            _('Download Activity')
+        );
 
         hoverButton.connect('enter-event', () => {
             hoverButton.style = defaultStyle + this.selectionStyle;
@@ -323,83 +282,63 @@ export default class NetworkMenu extends MenuBase {
         this.addToMenu(hoverButton, 2);
     }
 
-    createActivityPopup(sourceActor: St.Widget) {
-        this.networkActivityPopup = new MenuBase(sourceActor, 0.05, { numCols: 2 });
-        this.networkActivityPopup.addMenuSection(_('Upload Activity'));
+    /** Adds a line for each key: the text to show is set later by setRow */
+    private addRows<K extends string>(popup: MenuBase, rows: [K, string][]): Record<K, Row> {
+        const result: Partial<Record<K, Row>> = {};
+        for(const [key, text] of rows) {
+            const label = new St.Label({ text, styleClass: 'astra-monitor-menu-sub-key' });
+            popup.addToMenu(label);
+            const value = new St.Label({ text: '', style: 'text-align:left;' });
+            popup.addToMenu(value);
+            result[key] = { label, value };
+        }
+        return result as Record<K, Row>;
+    }
 
-        //Total
-        this.networkActivityPopup.addToMenu(
-            new St.Label({
-                text: _('Total'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
+    /** Hides the row when there is no text */
+    private setRow(row: Row, text?: string | number) {
+        const visible = !!text;
+        row.value.text = visible ? text.toString() : '';
+        row.label.visible = visible;
+        row.value.visible = visible;
+    }
 
-        const totalUploadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-        this.networkActivityPopup.addToMenu(totalUploadedValueLabel);
-        this.networkActivityPopup.totalUploadedValueLabel = totalUploadedValueLabel;
+    private createTotalsPopup(
+        sourceActor: St.Widget,
+        uploadTitle: string,
+        downloadTitle: string
+    ): TotalsPopup {
+        const popup = new MenuBase(sourceActor, 0.05, { numCols: 2 }) as TotalsPopup;
+        const addSection = (title: string) => {
+            popup.addMenuSection(title);
+            const rows = this.addRows(popup, [
+                ['bytes', _('Total')],
+                ['packets', _('Packets')],
+                ['errors', _('Errors/Dropped')],
+            ]);
+            return {
+                bytes: rows.bytes.value,
+                packets: rows.packets.value,
+                errors: rows.errors.value,
+            };
+        };
+        popup.totals = { upload: addSection(uploadTitle), download: addSection(downloadTitle) };
+        return popup;
+    }
 
-        //Packets
-        this.networkActivityPopup.addToMenu(
-            new St.Label({
-                text: _('Packets'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
+    private updateTotals(popup: TotalsPopup | undefined, data?: NetworkTotals) {
+        if(!popup) return;
+        const { upload, download } = popup.totals;
+        const formatBytes = (value?: number) =>
+            value ? Utils.formatBytes(value, 'kB-KB', 3) : '-';
+        const formatNumber = (value?: number) => (value ? Utils.formatHugeNumber(value) : '-');
 
-        const packetsUploadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-        this.networkActivityPopup.addToMenu(packetsUploadedValueLabel);
-        this.networkActivityPopup.packetsUploadedValueLabel = packetsUploadedValueLabel;
-
-        //Errors
-        this.networkActivityPopup.addToMenu(
-            new St.Label({
-                text: _('Errors/Dropped'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const errorsUploadValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-        this.networkActivityPopup.addToMenu(errorsUploadValueLabel);
-        this.networkActivityPopup.errorsUploadValueLabel = errorsUploadValueLabel;
-
-        this.networkActivityPopup.addMenuSection(_('Download Activity'));
-
-        //Total
-        this.networkActivityPopup.addToMenu(
-            new St.Label({
-                text: _('Total'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const totalDownloadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-        this.networkActivityPopup.addToMenu(totalDownloadedValueLabel);
-        this.networkActivityPopup.totalDownloadedValueLabel = totalDownloadedValueLabel;
-
-        //Packets
-        this.networkActivityPopup.addToMenu(
-            new St.Label({
-                text: _('Packets'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const packetsDownloadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-        this.networkActivityPopup.addToMenu(packetsDownloadedValueLabel);
-        this.networkActivityPopup.packetsDownloadedValueLabel = packetsDownloadedValueLabel;
-
-        //Errors
-        this.networkActivityPopup.addToMenu(
-            new St.Label({
-                text: _('Errors/Dropped'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const errorsDownloadValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-        this.networkActivityPopup.addToMenu(errorsDownloadValueLabel);
-        this.networkActivityPopup.errorsDownloadValueLabel = errorsDownloadValueLabel;
+        upload.bytes.text = formatBytes(data?.totalBytesUploaded);
+        upload.packets.text = formatNumber(data?.packetsUploaded);
+        upload.errors.text = formatNumber(data?.errorsUpload);
+        download.bytes.text = formatBytes(data?.totalBytesDownloaded);
+        download.packets.text = formatNumber(data?.packetsDownloaded);
+        download.errors.text = formatNumber(data?.errorsDownload);
     }
 
     createTopProcessesSection() {
@@ -487,7 +426,7 @@ export default class NetworkMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-up-symbolic'),
                 fallbackIconName: 'go-up-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             uploadContainer.add_child(uploadActivityIcon);
 
@@ -512,7 +451,7 @@ export default class NetworkMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-down-symbolic'),
                 fallbackIconName: 'go-down-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             downloadContainer.add_child(downloadActivityIcon);
 
@@ -644,7 +583,7 @@ export default class NetworkMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-up-symbolic'),
                 fallbackIconName: 'go-up-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             uploadContainer.add_child(uploadActivityIcon);
 
@@ -670,7 +609,7 @@ export default class NetworkMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-down-symbolic'),
                 fallbackIconName: 'go-down-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             downloadContainer.add_child(downloadActivityIcon);
 
@@ -799,14 +738,14 @@ export default class NetworkMenu extends MenuBase {
         Signal.connect(this.publicIPContainer, 'clicked', () => {
             if(this.publicIpv6.refreshStatus !== RefreshStatus.IDLE) return;
             this.publicIpv6.refreshStatus = RefreshStatus.REFRESHING;
-            this.updateIpsFooterLablel();
+            this.updateIpsFooterLabel();
             Utils.networkMonitor.updatePublicIps(true);
         });
 
         this.addToMenu(this.publicIPContainer, 2);
     }
 
-    updateIpsFooterLablel() {
+    updateIpsFooterLabel() {
         const seconds = Utils.networkMonitor.secondsSinceLastIpsUpdate;
 
         let lastUpdate = _('Updated a long time ago');
@@ -875,96 +814,40 @@ export default class NetworkMenu extends MenuBase {
         this.routesPopup.routes = [];
 
         for(let i = 0; i < 5; i++) {
-            const titleLabel = new St.Label({
+            const title = new St.Label({
                 text: _('Route') + ` ${i}`,
                 styleClass: 'astra-monitor-menu-header-centered',
                 xExpand: true,
             });
-            this.routesPopup.addToMenu(titleLabel, 2);
+            this.routesPopup.addToMenu(title, 2);
 
-            const metricLabel = new St.Label({
-                text: _('Metric'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(metricLabel);
-            const metricValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(metricValue);
+            const rows = this.addRows<RouteKey>(this.routesPopup, [
+                ['metric', _('Metric')],
+                ['device', _('Device')],
+                ['gateway', _('Gateway')],
+                ['type', _('Type')],
+                ['destination', _('Destination')],
+                ['protocol', _('Protocol')],
+                ['scope', _('Scope')],
+                ['flags', _('Flags')],
+            ]);
+            this.routesPopup.routes.push({ title, rows });
+        }
+    }
 
-            const deviceLabel = new St.Label({
-                text: _('Device'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(deviceLabel);
-            const deviceValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(deviceValue);
+    private updateRoutesPopup(routes: RouteInfo[]) {
+        for(const [i, { title, rows }] of this.routesPopup.routes.entries()) {
+            const route = routes[i];
+            title.visible = !!route;
 
-            const gatewayLabel = new St.Label({
-                text: _('Gateway'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(gatewayLabel);
-            const gatewayValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(gatewayValue);
-
-            const typeLabel = new St.Label({
-                text: _('Type'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(typeLabel);
-            const typeValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(typeValue);
-
-            const destinationLabel = new St.Label({
-                text: _('Destination'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(destinationLabel);
-            const destinationValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(destinationValue);
-
-            const protocolLabel = new St.Label({
-                text: _('Protocol'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(protocolLabel);
-            const protocolValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(protocolValue);
-
-            const scopeLabel = new St.Label({
-                text: _('Scope'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(scopeLabel);
-            const scopeValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(scopeValue);
-
-            const flagsLabel = new St.Label({
-                text: _('Flags'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            this.routesPopup.addToMenu(flagsLabel);
-            const flagsValue = new St.Label({ text: '', style: 'text-align:left;' });
-            this.routesPopup.addToMenu(flagsValue);
-
-            this.routesPopup.routes.push({
-                titleLabel,
-                metricLabel,
-                metricValue,
-                typeLabel,
-                typeValue,
-                deviceLabel,
-                deviceValue,
-                destinationLabel,
-                destinationValue,
-                gatewayLabel,
-                gatewayValue,
-                protocolLabel,
-                protocolValue,
-                scopeLabel,
-                scopeValue,
-                flagsLabel,
-                flagsValue,
-            });
+            this.setRow(rows.metric, route && (route.metric?.toString() ?? '0'));
+            this.setRow(rows.device, route && (route.device ?? '-'));
+            this.setRow(rows.gateway, route && (route.gateway ?? '-'));
+            this.setRow(rows.type, route && (route.type ?? '-'));
+            this.setRow(rows.destination, route && (route.destination ?? '-'));
+            this.setRow(rows.protocol, route && (route.protocol ?? '-'));
+            this.setRow(rows.scope, route && (route.scope ?? '-'));
+            this.setRow(rows.flags, route?.flags?.join(', '));
         }
     }
 
@@ -1002,9 +885,6 @@ export default class NetworkMenu extends MenuBase {
         const devices = await Utils.getNetworkInterfacesAsync();
         if(!this.isOpen || generation !== this.deviceListGeneration) return;
 
-        if(devices.size > 0) this.noDevicesLabel.hide();
-        else this.noDevicesLabel.show();
-
         //filter ignored devices
         const ignoredDevices = Config.get_json('network-ignored');
         if(ignoredDevices && Array.isArray(ignoredDevices) && ignoredDevices.length > 0) {
@@ -1024,6 +904,8 @@ export default class NetworkMenu extends MenuBase {
                 //Not a valid regex
             }
         }
+
+        this.noDevicesLabel.visible = devices.size === 0;
 
         // remove all devices that are not present anymore
         for(const [id, device] of this.devices.entries()) {
@@ -1060,13 +942,16 @@ export default class NetworkMenu extends MenuBase {
             let device;
             let infoPopup;
             let addressesPopup;
-            let totalsPopup;
-            let wirelessPopup;
 
             if(!this.devices.has(id)) {
                 device = this.createInterfaceDevice(id);
                 this.deviceSection.addToGrid(device.container, 2);
                 this.devices.set(id, device);
+                this.devicesTotalsPopup.set(
+                    id,
+                    this.createTotalsPopup(device.container, _('Upload'), _('Download'))
+                );
+                this.devicesWirelessPopup.set(id, this.createDeviceWirelessPopup(device.container));
             } else {
                 device = this.devices.get(id);
             }
@@ -1091,23 +976,7 @@ export default class NetworkMenu extends MenuBase {
             }
             if(!addressesPopup) continue;
 
-            //Totals Popup
-            if(!this.devicesTotalsPopup.has(id)) {
-                totalsPopup = this.createDeviceTotalsPopup(device.container);
-                this.devicesTotalsPopup.set(id, totalsPopup);
-            } else {
-                totalsPopup = this.devicesTotalsPopup.get(id);
-            }
-            if(!totalsPopup) continue;
 
-            //Wireless Popup
-            if(!this.devicesWirelessPopup.has(id)) {
-                wirelessPopup = this.createDeviceWirelessPopup(device.container);
-                this.devicesWirelessPopup.set(id, wirelessPopup);
-            } else {
-                wirelessPopup = this.devicesWirelessPopup.get(id);
-            }
-            if(!wirelessPopup) continue;
 
             //Update device info
             if(!deviceData) continue;
@@ -1116,14 +985,14 @@ export default class NetworkMenu extends MenuBase {
                     device,
                     infoPopup,
                     addressesPopup,
-                    totalsPopup,
-                    wirelessPopup,
                     deviceData
                 );
             } catch(e: any) {
-                Utils.error('Error updating netowrk interface device', e);
+                Utils.error('Error updating network interface device', e);
             }
         }
+
+        this.updateWireless();
     }
 
     createInterfaceDevice(id: string): InterfaceDeviceInfo {
@@ -1202,7 +1071,7 @@ export default class NetworkMenu extends MenuBase {
             ipButton.style = this.selectionStyle;
 
             const popup = this.devicesAddressesPopup.get(id);
-            if(popup && popup.addresses.length > 0 && popup.addresses[0].labelValue.visible)
+            if(popup?.addresses[0].title.visible)
                 popup.open(AnimationUtils.getMenuParams(true));
         });
 
@@ -1250,7 +1119,7 @@ export default class NetworkMenu extends MenuBase {
             gicon: Utils.getLocalIcon('am-up-symbolic'),
             fallbackIconName: 'network-transmit-symbolic',
             styleClass: 'astra-monitor-menu-icon-mini',
-            style: 'color:rgba(255,255,255,0.5);',
+            style: IDLE_ARROW_STYLE,
         });
         uploadContainer.add_child(uploadActivityIcon);
 
@@ -1281,7 +1150,7 @@ export default class NetworkMenu extends MenuBase {
             gicon: Utils.getLocalIcon('am-down-symbolic'),
             fallbackIconName: 'network-receive-symbolic',
             styleClass: 'astra-monitor-menu-icon-mini',
-            style: 'color:rgba(255,255,255,0.5);',
+            style: IDLE_ARROW_STYLE,
         });
         downloadContainer.add_child(downloadActivityIcon);
 
@@ -1318,6 +1187,7 @@ export default class NetworkMenu extends MenuBase {
             trackHover: true,
             xExpand: true,
             style: wirelessButtonStyle,
+            visible: false,
         });
 
         const wirelessLabel = new St.Label({
@@ -1360,469 +1230,63 @@ export default class NetworkMenu extends MenuBase {
     }
 
     createDeviceInfoPopup(sourceActor: St.Widget): DeviceInfoPopup {
-        const popup: DeviceInfoPopup = new MenuBase(sourceActor, 0.05, {
-            numCols: 2,
-        }) as DeviceInfoPopup;
-
-        //Info
+        const popup = new MenuBase(sourceActor, 0.05, { numCols: 2 }) as DeviceInfoPopup;
         popup.addMenuSection(_('Info'));
-        {
-            //Name
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Name'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const nameLabel = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(nameLabel);
-            popup.nameValue = nameLabel;
-
-            // Alt Names
-            const altNamesLabel = new St.Label({
-                text: _('Alt Names'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(altNamesLabel);
-            popup.altNamesLabel = altNamesLabel;
-
-            const altNamesValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(altNamesValue);
-            popup.altNamesValue = altNamesValue;
-
-            // Ifindex
-            const ifindexLabel = new St.Label({
-                text: _('Interface Index'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(ifindexLabel);
-            popup.ifindexLabel = ifindexLabel;
-
-            const ifindexValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(ifindexValue);
-            popup.ifindexValue = ifindexValue;
-
-            // Mac Address
-            const macAddressLabel = new St.Label({
-                text: _('MAC Address'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(macAddressLabel);
-            popup.macAddressLabel = macAddressLabel;
-
-            const macAddressValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(macAddressValue);
-            popup.macAddressValue = macAddressValue;
-
-            // Group
-            const groupLabel = new St.Label({
-                text: _('Group'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(groupLabel);
-            popup.groupLabel = groupLabel;
-
-            const groupValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(groupValue);
-            popup.groupValue = groupValue;
-
-            // Speed
-            const speedLabel = new St.Label({
-                text: _('Speed'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(speedLabel);
-            popup.speedLabel = speedLabel;
-
-            const speedValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(speedValue);
-            popup.speedValue = speedValue;
-
-            // Duplex
-            const duplexLabel = new St.Label({
-                text: _('Duplex'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(duplexLabel);
-            popup.duplexLabel = duplexLabel;
-
-            const duplexValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(duplexValue);
-            popup.duplexValue = duplexValue;
-
-            // MTU
-            const mtuLabel = new St.Label({
-                text: _('MTU'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(mtuLabel);
-            popup.mtuLabel = mtuLabel;
-
-            const mtuValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(mtuValue);
-            popup.mtuValue = mtuValue;
-
-            // Tx Queue Length
-            const txQueueLabel = new St.Label({
-                text: _('Tx Queue Length'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(txQueueLabel);
-            popup.txQueueLabel = txQueueLabel;
-
-            const txQueueValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(txQueueValue);
-            popup.txQueueValue = txQueueValue;
-
-            // Link Type
-            const linkTypeLabel = new St.Label({
-                text: _('Link Type'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(linkTypeLabel);
-            popup.linkTypeLabel = linkTypeLabel;
-
-            const linkTypeValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(linkTypeValue);
-            popup.linkTypeValue = linkTypeValue;
-
-            // Operative State
-            const operativeStateLabel = new St.Label({
-                text: _('Operative State'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(operativeStateLabel);
-            popup.operStateLabel = operativeStateLabel;
-
-            const operativeStateValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(operativeStateValue);
-            popup.operStateValue = operativeStateValue;
-
-            // Qdisc
-            const qdiscLabel = new St.Label({
-                text: _('Qdisc'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(qdiscLabel);
-            popup.qdiscLabel = qdiscLabel;
-
-            const qdiscValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(qdiscValue);
-            popup.qdiscValue = qdiscValue;
-
-            // Parent
-            const parentLabel = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(parentLabel);
-            popup.parentLabel = parentLabel;
-
-            const parentValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(parentValue);
-            popup.parentValue = parentValue;
-        }
-
+        popup.rows = this.addRows<DeviceInfoKey>(popup, [
+            ['name', _('Name')],
+            ['altnames', _('Alt Names')],
+            ['ifindex', _('Interface Index')],
+            ['address', _('MAC Address')],
+            ['group', _('Group')],
+            ['speed', _('Speed')],
+            ['duplex', _('Duplex')],
+            ['mtu', _('MTU')],
+            ['txqlen', _('Tx Queue Length')],
+            ['linkType', _('Link Type')],
+            ['operstate', _('Operative State')],
+            ['qdisc', _('Qdisc')],
+            ['parent', ''],
+        ]);
         return popup;
     }
 
     createDeviceAddressesPopup(sourceActor: St.Widget): DeviceAddressesPopup {
-        const popup: DeviceAddressesPopup = new MenuBase(sourceActor, 0.05, {
-            numCols: 2,
-        }) as DeviceAddressesPopup;
-
-        //Addresses
+        const popup = new MenuBase(sourceActor, 0.05, { numCols: 2 }) as DeviceAddressesPopup;
         popup.addresses = [];
 
         for(let i = 0; i < 10; i++) {
-            const labelValue = new St.Label({
+            const title = new St.Label({
                 text: '',
                 styleClass: 'astra-monitor-menu-header-centered',
                 xExpand: true,
             });
-            popup.addToMenu(labelValue, 2);
+            popup.addToMenu(title, 2);
 
-            const familyLabel = new St.Label({
-                text: _('Family'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(familyLabel);
-            const familyValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(familyValue);
-
-            const localLabel = new St.Label({
-                text: _('Local'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(localLabel);
-            const localValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(localValue);
-
-            const prefixlenLabel = new St.Label({
-                text: _('Prefix Length'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(prefixlenLabel);
-            const prefixlenValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(prefixlenValue);
-
-            const broadcastLabel = new St.Label({
-                text: _('Broadcast'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(broadcastLabel);
-            const broadcastValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(broadcastValue);
-
-            const scopeLabel = new St.Label({
-                text: _('Scope'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            });
-            popup.addToMenu(scopeLabel);
-            const scopeValue = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(scopeValue);
-
-            popup.addresses.push({
-                labelValue,
-                familyLabel,
-                familyValue,
-                localLabel,
-                localValue,
-                prefixlenLabel,
-                prefixlenValue,
-                broadcastLabel,
-                broadcastValue,
-                scopeLabel,
-                scopeValue,
-            });
+            const rows = this.addRows<AddressKey>(popup, [
+                ['family', _('Family')],
+                ['local', _('Local')],
+                ['prefixlen', _('Prefix Length')],
+                ['broadcast', _('Broadcast')],
+                ['scope', _('Scope')],
+            ]);
+            popup.addresses.push({ title, rows });
         }
-
-        return popup;
-    }
-
-    createDeviceTotalsPopup(sourceActor: St.Widget): DeviceTotalsPopup {
-        const popup: DeviceTotalsPopup = new MenuBase(sourceActor, 0.05, {
-            numCols: 2,
-        }) as DeviceTotalsPopup;
-
-        //Upload
-        popup.addMenuSection(_('Upload'));
-        {
-            //Total
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Total'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const totalUploadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(totalUploadedValueLabel);
-            popup.totalUploadedValueLabel = totalUploadedValueLabel;
-
-            //Packets
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Packets'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const packetsUploadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(packetsUploadedValueLabel);
-            popup.packetsUploadedValueLabel = packetsUploadedValueLabel;
-
-            //Errors
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Errors/Dropped'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const errorsUploadValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(errorsUploadValueLabel);
-            popup.errorsUploadValueLabel = errorsUploadValueLabel;
-        }
-
-        //Download
-        popup.addMenuSection(_('Download'));
-        {
-            //Total
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Total'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const totalDownloadedValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(totalDownloadedValueLabel);
-            popup.totalDownloadedValueLabel = totalDownloadedValueLabel;
-
-            //Packets
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Packets'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const packetsDownloadedValueLabel = new St.Label({
-                text: '',
-                style: 'text-align:left;',
-            });
-            popup.addToMenu(packetsDownloadedValueLabel);
-            popup.packetsDownloadedValueLabel = packetsDownloadedValueLabel;
-
-            //Errors
-            popup.addToMenu(
-                new St.Label({
-                    text: _('Errors/Dropped'),
-                    styleClass: 'astra-monitor-menu-sub-key',
-                })
-            );
-
-            const errorsDownloadValueLabel = new St.Label({ text: '', style: 'text-align:left;' });
-            popup.addToMenu(errorsDownloadValueLabel);
-            popup.errorsDownloadValueLabel = errorsDownloadValueLabel;
-        }
-
         return popup;
     }
 
     createDeviceWirelessPopup(sourceActor: St.Widget): DeviceWirelessPopup {
-        const popup: DeviceWirelessPopup = new MenuBase(sourceActor, 0.05, {
-            numCols: 2,
-        }) as DeviceWirelessPopup;
-
-        const IEEELabel = new St.Label({
-            text: _('IEEE'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(IEEELabel);
-        popup.IEEELabel = IEEELabel;
-
-        const IEEEValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(IEEEValue);
-        popup.IEEEValue = IEEEValue;
-
-        const SSIDLabel = new St.Label({
-            text: _('SSID'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(SSIDLabel);
-        popup.SSIDLabel = SSIDLabel;
-
-        const SSIDValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(SSIDValue);
-        popup.SSIDValue = SSIDValue;
-
-        const modeLabel = new St.Label({
-            text: _('Mode'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(modeLabel);
-        popup.modeLabel = modeLabel;
-
-        const modeValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(modeValue);
-        popup.modeValue = modeValue;
-
-        const frequencyLabel = new St.Label({
-            text: _('Frequency'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(frequencyLabel);
-        popup.frequencyLabel = frequencyLabel;
-
-        const frequencyValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(frequencyValue);
-        popup.frequencyValue = frequencyValue;
-
-        const accessPointLabel = new St.Label({
-            text: _('Access Point'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(accessPointLabel);
-        popup.accessPointLabel = accessPointLabel;
-
-        const accessPointValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(accessPointValue);
-        popup.accessPointValue = accessPointValue;
-
-        const bitRateLabel = new St.Label({
-            text: _('Bit Rate'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(bitRateLabel);
-        popup.bitRateLabel = bitRateLabel;
-
-        const bitRateValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(bitRateValue);
-        popup.bitRateValue = bitRateValue;
-
-        const txPowerLabel = new St.Label({
-            text: _('TX Power'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(txPowerLabel);
-        popup.txPowerLabel = txPowerLabel;
-
-        const txPowerValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(txPowerValue);
-        popup.txPowerValue = txPowerValue;
-
-        const linkQualityLabel = new St.Label({
-            text: _('Link Quality'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(linkQualityLabel);
-        popup.linkQualityLabel = linkQualityLabel;
-
-        const linkQualityValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(linkQualityValue);
-        popup.linkQualityValue = linkQualityValue;
-
-        const signalLevelLabel = new St.Label({
-            text: _('Signal Level'),
-            styleClass: 'astra-monitor-menu-sub-key',
-        });
-        popup.addToMenu(signalLevelLabel);
-        popup.signalLevelLabel = signalLevelLabel;
-
-        const signalLevelValue = new St.Label({
-            text: '',
-            style: 'text-align:left;',
-        });
-        popup.addToMenu(signalLevelValue);
-        popup.signalLevelValue = signalLevelValue;
-
+        const popup = new MenuBase(sourceActor, 0.05, { numCols: 2 }) as DeviceWirelessPopup;
+        popup.rows = this.addRows<WirelessKey>(popup, [
+            ['IEEE', _('IEEE')],
+            ['EESSID', _('SSID')],
+            ['mode', _('Mode')],
+            ['frequency', _('Frequency')],
+            ['accessPoint', _('Access Point')],
+            ['bitRate', _('Bit Rate')],
+            ['txPower', _('TX Power')],
+            ['linkQuality', _('Link Quality')],
+            ['signalLevel', _('Signal Level')],
+        ]);
         return popup;
     }
 
@@ -1830,8 +1294,6 @@ export default class NetworkMenu extends MenuBase {
         device: InterfaceDeviceInfo,
         infoPopup: DeviceInfoPopup,
         addressesPopup: DeviceAddressesPopup,
-        _totalsPopup: DeviceTotalsPopup,
-        _wirelessPopup: DeviceWirelessPopup,
         deviceData: InterfaceInfo
     ) {
         device.data = deviceData;
@@ -1845,7 +1307,7 @@ export default class NetworkMenu extends MenuBase {
             icon.fallbackIconName = 'network-wireless-symbolic';
         } else if(deviceData.name.startsWith('wwan') || deviceData.name.startsWith('ww')) {
             icon.fallbackIconName = 'network-cellular-symbolic';
-        } else if(deviceData.name.startsWith('tun') || deviceData.name.startsWith('tap')) {
+        } else if(/^(tun|tap|wg)/.test(deviceData.name)) {
             icon.gicon = Utils.getLocalIcon('am-vpn-symbolic');
             icon.fallbackIconName = 'network-vpn-symbolic';
         } else if(deviceData.name.includes('br')) {
@@ -1869,194 +1331,32 @@ export default class NetworkMenu extends MenuBase {
 
         device.label2.text = label2;
 
-        if(infoPopup) {
-            if(deviceData.name && infoPopup.nameValue) infoPopup.nameValue.text = deviceData.name;
+        const rows = infoPopup.rows;
+        this.setRow(rows.name, deviceData.name);
+        this.setRow(rows.altnames, deviceData.altnames?.join(', '));
+        this.setRow(rows.ifindex, deviceData.ifindex);
+        this.setRow(rows.address, deviceData.address);
+        this.setRow(rows.group, deviceData.group);
+        this.setRow(rows.speed, deviceData.speed && `${deviceData.speed} Mb/s`);
+        this.setRow(rows.duplex, deviceData.duplex);
+        this.setRow(rows.mtu, deviceData.mtu);
+        this.setRow(rows.txqlen, deviceData.txqlen);
+        this.setRow(rows.linkType, deviceData.link_type);
+        this.setRow(rows.operstate, deviceData.operstate);
+        this.setRow(rows.qdisc, deviceData.qdisc);
+        rows.parent.label.text = deviceData.parentbus ?? '';
+        this.setRow(rows.parent, deviceData.parentbus && deviceData.parentdev);
 
-            if(deviceData.altnames && deviceData.altnames.length > 0 && infoPopup.altNamesValue) {
-                infoPopup.altNamesLabel?.show();
-                infoPopup.altNamesValue?.show();
-                infoPopup.altNamesValue.text = deviceData.altnames.join(', ');
-            } else {
-                infoPopup.altNamesLabel?.hide();
-                infoPopup.altNamesValue?.hide();
-            }
+        for(const [i, address] of addressesPopup.addresses.entries()) {
+            const info = deviceData.addr_info?.[i];
+            address.title.visible = !!info;
+            address.title.text = `Address ${i + 1}` + (info?.label ? ` [${info.label}]` : '');
 
-            if(deviceData.ifindex && infoPopup.ifindexValue) {
-                infoPopup.ifindexLabel?.show();
-                infoPopup.ifindexValue?.show();
-                infoPopup.ifindexValue.text = deviceData.ifindex.toString();
-            } else {
-                infoPopup.ifindexLabel?.hide();
-                infoPopup.ifindexValue?.hide();
-            }
-
-            if(deviceData.address && infoPopup.macAddressValue) {
-                infoPopup.macAddressLabel?.show();
-                infoPopup.macAddressValue?.show();
-                infoPopup.macAddressValue.text = deviceData.address;
-            } else {
-                infoPopup.macAddressLabel?.hide();
-                infoPopup.macAddressValue?.hide();
-            }
-
-            if(deviceData.group && infoPopup.groupValue) {
-                infoPopup.groupLabel?.show();
-                infoPopup.groupValue?.show();
-                infoPopup.groupValue.text = deviceData.group;
-            } else {
-                infoPopup.groupLabel?.hide();
-                infoPopup.groupValue?.hide();
-            }
-
-            if(deviceData.speed && infoPopup.speedValue) {
-                infoPopup.speedLabel?.show();
-                infoPopup.speedValue?.show();
-                infoPopup.speedValue.text = `${deviceData.speed} Mb/s`;
-            } else {
-                infoPopup.speedLabel?.hide();
-                infoPopup.speedValue?.hide();
-            }
-
-            if(deviceData.duplex && infoPopup.duplexValue) {
-                infoPopup.duplexLabel?.show();
-                infoPopup.duplexValue?.show();
-                infoPopup.duplexValue.text = deviceData.duplex;
-            } else {
-                infoPopup.duplexLabel?.hide();
-                infoPopup.duplexValue?.hide();
-            }
-
-            if(deviceData.mtu && infoPopup.mtuValue) {
-                infoPopup.mtuLabel?.show();
-                infoPopup.mtuValue?.show();
-                infoPopup.mtuValue.text = deviceData.mtu.toString();
-            } else {
-                infoPopup.mtuLabel?.hide();
-                infoPopup.mtuValue?.hide();
-            }
-
-            if(deviceData.txqlen && infoPopup.txQueueValue) {
-                infoPopup.txQueueLabel?.show();
-                infoPopup.txQueueValue?.show();
-                infoPopup.txQueueValue.text = deviceData.txqlen.toString();
-            } else {
-                infoPopup.txQueueLabel?.hide();
-                infoPopup.txQueueValue?.hide();
-            }
-
-            if(deviceData.link_type && infoPopup.linkTypeValue) {
-                infoPopup.linkTypeLabel?.show();
-                infoPopup.linkTypeValue?.show();
-                infoPopup.linkTypeValue.text = deviceData.link_type;
-            } else {
-                infoPopup.linkTypeLabel?.hide();
-                infoPopup.linkTypeValue?.hide();
-            }
-
-            if(deviceData.operstate && infoPopup.operStateValue) {
-                infoPopup.operStateLabel?.show();
-                infoPopup.operStateValue?.show();
-                infoPopup.operStateValue.text = deviceData.operstate;
-            } else {
-                infoPopup.operStateLabel?.hide();
-                infoPopup.operStateValue?.hide();
-            }
-
-            if(deviceData.qdisc && infoPopup.qdiscValue) {
-                infoPopup.qdiscLabel?.show();
-                infoPopup.qdiscValue?.show();
-                infoPopup.qdiscValue.text = deviceData.qdisc;
-            } else {
-                infoPopup.qdiscLabel?.hide();
-                infoPopup.qdiscValue?.hide();
-            }
-
-            if(
-                deviceData.parentbus &&
-                deviceData.parentdev &&
-                infoPopup.parentLabel &&
-                infoPopup.parentValue
-            ) {
-                infoPopup.parentLabel?.show();
-                infoPopup.parentValue?.show();
-                infoPopup.parentLabel.text = deviceData.parentbus;
-                infoPopup.parentValue.text = deviceData.parentdev;
-            } else {
-                infoPopup.parentLabel?.hide();
-                infoPopup.parentValue?.hide();
-            }
-        }
-
-        if(addressesPopup) {
-            //Addresses
-            for(let i = 0; i < 10; i++) {
-                const address = addressesPopup.addresses[i];
-
-                if(address && deviceData.addr_info && deviceData.addr_info[i]) {
-                    const addrInfo = deviceData.addr_info[i];
-
-                    let label = 'Address ' + (i + 1);
-                    if(addrInfo.label) label += ` [${addrInfo.label}]`;
-                    address.labelValue.text = label;
-
-                    if(addrInfo.family) {
-                        address.familyLabel.show();
-                        address.familyValue.show();
-                        address.familyValue.text = addrInfo.family;
-                    } else {
-                        address.familyLabel.hide();
-                        address.familyValue.hide();
-                    }
-
-                    if(addrInfo.local) {
-                        address.localLabel.show();
-                        address.localValue.show();
-                        address.localValue.text = addrInfo.local;
-                    } else {
-                        address.localLabel.hide();
-                        address.localValue.hide();
-                    }
-
-                    if(addrInfo.prefixlen) {
-                        address.prefixlenLabel.show();
-                        address.prefixlenValue.show();
-                        address.prefixlenValue.text = addrInfo.prefixlen.toString();
-                    } else {
-                        address.prefixlenLabel.hide();
-                        address.prefixlenValue.hide();
-                    }
-
-                    if(addrInfo.broadcast) {
-                        address.broadcastLabel.show();
-                        address.broadcastValue.show();
-                        address.broadcastValue.text = addrInfo.broadcast;
-                    } else {
-                        address.broadcastLabel.hide();
-                        address.broadcastValue.hide();
-                    }
-
-                    if(addrInfo.scope) {
-                        address.scopeLabel.show();
-                        address.scopeValue.show();
-                        address.scopeValue.text = addrInfo.scope;
-                    } else {
-                        address.scopeLabel.hide();
-                        address.scopeValue.hide();
-                    }
-                } else {
-                    address.labelValue.hide();
-                    address.familyLabel.hide();
-                    address.familyValue.hide();
-                    address.localLabel.hide();
-                    address.localValue.hide();
-                    address.prefixlenLabel.hide();
-                    address.prefixlenValue.hide();
-                    address.broadcastLabel.hide();
-                    address.broadcastValue.hide();
-                    address.scopeLabel.hide();
-                    address.scopeValue.hide();
-                }
-            }
+            this.setRow(address.rows.family, info?.family);
+            this.setRow(address.rows.local, info?.local);
+            this.setRow(address.rows.prefixlen, info?.prefixlen);
+            this.setRow(address.rows.broadcast, info?.broadcast);
+            this.setRow(address.rows.scope, info?.scope);
         }
     }
 
@@ -2070,7 +1370,11 @@ export default class NetworkMenu extends MenuBase {
 
             button.connect('clicked', () => {
                 this.close(AnimationUtils.getMenuParams(true));
-                GLib.spawn_command_line_async('gnome-control-center network');
+                try {
+                    GLib.spawn_command_line_async('gnome-control-center network');
+                } catch(e: any) {
+                    Utils.error('Error opening the network settings', e);
+                }
             });
             box.add_child(button);
         });
@@ -2089,7 +1393,7 @@ export default class NetworkMenu extends MenuBase {
             Utils.networkMonitor,
             'detailedNetworkIO',
             'detailedNetworkIO',
-            this.clear.bind(this, 'devices')
+            this.clearDevices.bind(this)
         );
         Utils.networkMonitor.listen(
             this,
@@ -2107,7 +1411,7 @@ export default class NetworkMenu extends MenuBase {
             Utils.networkMonitor,
             'topProcesses',
             'topProcesses',
-            this.clear.bind(this, 'topProcesses')
+            this.clearTopProcesses.bind(this)
         );
         Utils.networkMonitor.listen(
             this,
@@ -2130,9 +1434,9 @@ export default class NetworkMenu extends MenuBase {
         Utils.networkMonitor.listen(this, 'publicIps', this.update.bind(this, 'publicIps', false));
 
         if(!publicIpsFresh && this.publicIpv6.refreshStatus === RefreshStatus.IDLE) {
-            this.scheduleOpenUpdate('publicIps', Utils.networkMonitor, () => {
+            this.scheduleOwnUpdate('publicIps', () => {
                 this.publicIpv6.refreshStatus = RefreshStatus.REFRESHING;
-                this.updateIpsFooterLablel();
+                this.updateIpsFooterLabel();
                 Utils.networkMonitor.updatePublicIps(true);
             });
         }
@@ -2145,7 +1449,7 @@ export default class NetworkMenu extends MenuBase {
         );
         Utils.networkMonitor.listen(this, 'routes', this.update.bind(this, 'routes', false));
         if(routesFresh) {
-            this.scheduleOpenUpdate('routes', Utils.networkMonitor, () => {
+            this.scheduleOwnUpdate('routes', () => {
                 Utils.networkMonitor.requestUpdate('routes');
             });
         } else {
@@ -2194,7 +1498,7 @@ export default class NetworkMenu extends MenuBase {
         this.publicIpv6.refreshStatus = RefreshStatus.IDLE;
         this.setLoading(this.publicIPv4.value, false);
         this.setLoading(this.publicIpv6.value1, false);
-        this.updateIpsFooterLablel();
+        this.updateIpsFooterLabel();
     }
 
     private showNetworkIOLoading() {
@@ -2213,39 +1517,13 @@ export default class NetworkMenu extends MenuBase {
         this.publicIpv6.value2.hide();
         this.setLoading(this.publicIPv4.value, true);
         this.setLoading(this.publicIpv6.value1, true);
-        this.updateIpsFooterLablel();
+        this.updateIpsFooterLabel();
     }
 
     private showRoutesLoading() {
         this.defaultRouteDevice.text = '';
         this.routesPopup?.close(AnimationUtils.getMenuParams(true));
-        for(const popupRoute of this.routesPopup.routes) {
-            popupRoute.titleLabel.hide();
-            popupRoute.metricLabel.hide();
-            popupRoute.metricValue.text = '';
-            popupRoute.metricValue.hide();
-            popupRoute.typeLabel.hide();
-            popupRoute.typeValue.text = '';
-            popupRoute.typeValue.hide();
-            popupRoute.deviceLabel.hide();
-            popupRoute.deviceValue.text = '';
-            popupRoute.deviceValue.hide();
-            popupRoute.destinationLabel.hide();
-            popupRoute.destinationValue.text = '';
-            popupRoute.destinationValue.hide();
-            popupRoute.gatewayLabel.hide();
-            popupRoute.gatewayValue.text = '';
-            popupRoute.gatewayValue.hide();
-            popupRoute.protocolLabel.hide();
-            popupRoute.protocolValue.text = '';
-            popupRoute.protocolValue.hide();
-            popupRoute.scopeLabel.hide();
-            popupRoute.scopeValue.text = '';
-            popupRoute.scopeValue.hide();
-            popupRoute.flagsLabel.hide();
-            popupRoute.flagsValue.text = '';
-            popupRoute.flagsValue.hide();
-        }
+        this.updateRoutesPopup([]);
         this.setLoading(this.defaultRouteGateway, true);
     }
 
@@ -2269,80 +1547,14 @@ export default class NetworkMenu extends MenuBase {
                 this.setLoading(this.totalUploadSpeedValueLabel, false);
                 this.setLoading(this.totalDownloadSpeedValueLabel, false);
 
-                const unit = Config.get_string('network-io-unit');
-
-                if(current.bytesUploadedPerSec)
-                    this.totalUploadSpeedValueLabel.text = Utils.formatBytesPerSec(
-                        current.bytesUploadedPerSec,
-                        unit as any,
-                        3
-                    );
-                else this.totalUploadSpeedValueLabel.text = '-';
-
-                if(current.bytesDownloadedPerSec)
-                    this.totalDownloadSpeedValueLabel.text = Utils.formatBytesPerSec(
-                        current.bytesDownloadedPerSec,
-                        unit as any,
-                        3
-                    );
-                else this.totalDownloadSpeedValueLabel.text = '-';
-
-                if(this.networkActivityPopup) {
-                    if(this.networkActivityPopup.totalUploadedValueLabel) {
-                        if(current.totalBytesUploaded)
-                            this.networkActivityPopup.totalUploadedValueLabel.text =
-                                Utils.formatBytes(current.totalBytesUploaded, 'kB-KB', 3);
-                        else this.networkActivityPopup.totalUploadedValueLabel.text = '-';
-                    }
-                    if(this.networkActivityPopup.totalDownloadedValueLabel) {
-                        if(current.totalBytesDownloaded)
-                            this.networkActivityPopup.totalDownloadedValueLabel.text =
-                                Utils.formatBytes(current.totalBytesDownloaded, 'kB-KB', 3);
-                        else this.networkActivityPopup.totalDownloadedValueLabel.text = '-';
-                    }
-                    if(this.networkActivityPopup.packetsUploadedValueLabel) {
-                        if(current.packetsUploaded)
-                            this.networkActivityPopup.packetsUploadedValueLabel.text =
-                                Utils.formatHugeNumber(current.packetsUploaded);
-                        else this.networkActivityPopup.packetsUploadedValueLabel.text = '-';
-                    }
-                    if(this.networkActivityPopup.packetsDownloadedValueLabel) {
-                        if(current.packetsDownloaded)
-                            this.networkActivityPopup.packetsDownloadedValueLabel.text =
-                                Utils.formatHugeNumber(current.packetsDownloaded);
-                        else this.networkActivityPopup.packetsDownloadedValueLabel.text = '-';
-                    }
-                    if(this.networkActivityPopup.errorsUploadValueLabel) {
-                        if(current.errorsUpload)
-                            this.networkActivityPopup.errorsUploadValueLabel.text =
-                                Utils.formatHugeNumber(current.errorsUpload);
-                        else this.networkActivityPopup.errorsUploadValueLabel.text = '-';
-                    }
-                    if(this.networkActivityPopup.errorsDownloadValueLabel) {
-                        if(current.errorsDownload)
-                            this.networkActivityPopup.errorsDownloadValueLabel.text =
-                                Utils.formatHugeNumber(current.errorsDownload);
-                        else this.networkActivityPopup.errorsDownloadValueLabel.text = '-';
-                    }
-                }
+                const formatSpeed = (value: number) =>
+                    value ? Utils.formatBytesPerSec(value, this.ioUnit, 3) : '-';
+                this.totalUploadSpeedValueLabel.text = formatSpeed(current.bytesUploadedPerSec);
+                this.totalDownloadSpeedValueLabel.text = formatSpeed(current.bytesDownloadedPerSec);
             } else {
                 this.showNetworkIOLoading();
-
-                if(this.networkActivityPopup) {
-                    if(this.networkActivityPopup.totalUploadedValueLabel)
-                        this.networkActivityPopup.totalUploadedValueLabel.text = '-';
-                    if(this.networkActivityPopup.totalDownloadedValueLabel)
-                        this.networkActivityPopup.totalDownloadedValueLabel.text = '-';
-                    if(this.networkActivityPopup.packetsUploadedValueLabel)
-                        this.networkActivityPopup.packetsUploadedValueLabel.text = '-';
-                    if(this.networkActivityPopup.packetsDownloadedValueLabel)
-                        this.networkActivityPopup.packetsDownloadedValueLabel.text = '-';
-                    if(this.networkActivityPopup.errorsUploadValueLabel)
-                        this.networkActivityPopup.errorsUploadValueLabel.text = '-';
-                    if(this.networkActivityPopup.errorsDownloadValueLabel)
-                        this.networkActivityPopup.errorsDownloadValueLabel.text = '-';
-                }
             }
+            this.updateTotals(this.networkActivityPopup, current);
             return;
         }
         if(code === 'detailedNetworkIO') {
@@ -2351,107 +1563,19 @@ export default class NetworkMenu extends MenuBase {
             if(current) {
                 for(const [id, device] of this.devices.entries()) {
                     const data = current.get(id);
-
-                    if(data) {
-                        const unit = Config.get_string('network-io-unit');
-
-                        if(data.bytesUploadedPerSec) {
-                            device.uploadValueLabel.text = Utils.formatBytesPerSec(
-                                data.bytesUploadedPerSec,
-                                unit as any,
-                                3
-                            );
-                            const uploadColor =
-                                Config.get_string('network-menu-arrow-color1') ??
-                                'rgba(29,172,214,1.0)';
-                            device.uploadActivityIcon.style = `color:${uploadColor};`;
-                        } else {
-                            device.uploadValueLabel.text = '-';
-                            device.uploadActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                        }
-
-                        if(data.bytesDownloadedPerSec) {
-                            device.downloadValueLabel.text = Utils.formatBytesPerSec(
-                                data.bytesDownloadedPerSec,
-                                unit as any,
-                                3
-                            );
-                            const downloadColor =
-                                Config.get_string('network-menu-arrow-color2') ??
-                                'rgba(214,29,29,1.0)';
-                            device.downloadActivityIcon.style = `color:${downloadColor};`;
-                        } else {
-                            device.downloadValueLabel.text = '-';
-                            device.downloadActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                        }
-
-                        const totalsPopup = this.devicesTotalsPopup.get(id);
-                        if(totalsPopup) {
-                            if(totalsPopup.totalUploadedValueLabel) {
-                                if(data.totalBytesUploaded)
-                                    totalsPopup.totalUploadedValueLabel.text = Utils.formatBytes(
-                                        data.totalBytesUploaded,
-                                        'kB-KB',
-                                        3
-                                    );
-                                else totalsPopup.totalUploadedValueLabel.text = '-';
-                            }
-                            if(totalsPopup.totalDownloadedValueLabel) {
-                                if(data.totalBytesDownloaded)
-                                    totalsPopup.totalDownloadedValueLabel.text = Utils.formatBytes(
-                                        data.totalBytesDownloaded,
-                                        'kB-KB',
-                                        3
-                                    );
-                                else totalsPopup.totalDownloadedValueLabel.text = '-';
-                            }
-                            if(totalsPopup.packetsUploadedValueLabel) {
-                                if(data.packetsUploaded)
-                                    totalsPopup.packetsUploadedValueLabel.text =
-                                        Utils.formatHugeNumber(data.packetsUploaded);
-                                else totalsPopup.packetsUploadedValueLabel.text = '-';
-                            }
-                            if(totalsPopup.packetsDownloadedValueLabel) {
-                                if(data.packetsDownloaded)
-                                    totalsPopup.packetsDownloadedValueLabel.text =
-                                        Utils.formatHugeNumber(data.packetsDownloaded);
-                                else totalsPopup.packetsDownloadedValueLabel.text = '-';
-                            }
-                            if(totalsPopup.errorsUploadValueLabel) {
-                                if(data.errorsUpload)
-                                    totalsPopup.errorsUploadValueLabel.text =
-                                        Utils.formatHugeNumber(data.errorsUpload);
-                                else totalsPopup.errorsUploadValueLabel.text = '-';
-                            }
-                            if(totalsPopup.errorsDownloadValueLabel) {
-                                if(data.errorsDownload)
-                                    totalsPopup.errorsDownloadValueLabel.text =
-                                        Utils.formatHugeNumber(data.errorsDownload);
-                                else totalsPopup.errorsDownloadValueLabel.text = '-';
-                            }
-                        }
-                    } else {
-                        device.uploadValueLabel.text = '-';
-                        device.uploadActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                        device.downloadValueLabel.text = '-';
-                        device.downloadActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-
-                        const totalsPopup = this.devicesTotalsPopup.get(id);
-                        if(totalsPopup) {
-                            if(totalsPopup.totalUploadedValueLabel)
-                                totalsPopup.totalUploadedValueLabel.text = '-';
-                            if(totalsPopup.totalDownloadedValueLabel)
-                                totalsPopup.totalDownloadedValueLabel.text = '-';
-                            if(totalsPopup.packetsUploadedValueLabel)
-                                totalsPopup.packetsUploadedValueLabel.text = '-';
-                            if(totalsPopup.packetsDownloadedValueLabel)
-                                totalsPopup.packetsDownloadedValueLabel.text = '-';
-                            if(totalsPopup.errorsUploadValueLabel)
-                                totalsPopup.errorsUploadValueLabel.text = '-';
-                            if(totalsPopup.errorsDownloadValueLabel)
-                                totalsPopup.errorsDownloadValueLabel.text = '-';
-                        }
-                    }
+                    this.setActivity(
+                        device.uploadValueLabel,
+                        device.uploadActivityIcon,
+                        'upload',
+                        data?.bytesUploadedPerSec
+                    );
+                    this.setActivity(
+                        device.downloadValueLabel,
+                        device.downloadActivityIcon,
+                        'download',
+                        data?.bytesDownloadedPerSec
+                    );
+                    this.updateTotals(this.devicesTotalsPopup.get(id), data);
                 }
             }
             return;
@@ -2472,117 +1596,43 @@ export default class NetworkMenu extends MenuBase {
                 !Array.isArray(topProcesses) ||
                 this.isOpenUpdatePending('topProcesses');
             for(let i = 0; i < NetworkMonitor.TOP_PROCESSES_LIMIT; i++) {
-                if(loading || !topProcesses[i] || !topProcesses[i].process) {
-                    if(i < 3) {
-                        this.setLoading(this.topProcesses.labels[i].label, loading);
-                        this.topProcesses.labels[i].label.text = loading ? '' : '-';
-                        this.topProcesses.labels[i].upload.value.text = '';
-                        this.topProcesses.labels[i].upload.icon.style =
-                            'color:rgba(255,255,255,0.5);';
-                        this.topProcesses.labels[i].download.value.text = '';
-                        this.topProcesses.labels[i].download.icon.style =
-                            'color:rgba(255,255,255,0.5);';
+                const label = this.topProcesses.labels[i];
+                const popup = this.topProcessesPopup?.processes?.get(i);
+
+                if(loading || !topProcesses[i]?.process) {
+                    if(label) {
+                        this.clearTopProcess(label);
+                        this.setLoading(label.label, loading);
+                        if(!loading) label.label.text = '-';
                     }
+                    if(popup) this.setPopupProcessVisible(popup, false);
+                    continue;
+                }
 
-                    if(this.topProcessesPopup && this.topProcessesPopup.processes) {
-                        const popupElement = this.topProcessesPopup.processes.get(i);
-                        if(popupElement) {
-                            popupElement.label.text = '';
-                            popupElement.upload.value.text = '';
-                            popupElement.download.value.text = '';
-                            popupElement.label.hide();
-                            popupElement.description?.hide();
-                            popupElement.upload.container.hide();
-                            popupElement.download.container.hide();
-                        }
-                    }
-                } else {
-                    const unit = 'kB/s';
+                const { process, upload, download } = topProcesses[i];
 
-                    const topProcess = topProcesses[i];
-                    const process = topProcess.process;
-                    const upload = topProcess.upload;
-                    const download = topProcess.download;
-
-                    if(i < 3) {
-                        this.setLoading(this.topProcesses.labels[i].label, false);
-                        this.topProcesses.labels[i].label.text = process.exec;
-
-                        if(upload > 0) {
-                            const uploadColor =
-                                Config.get_string('network-menu-arrow-color1') ??
-                                'rgba(29,172,214,1.0)';
-                            this.topProcesses.labels[i].upload.icon.style = `color:${uploadColor};`;
-                            this.topProcesses.labels[i].upload.value.text = Utils.formatBytesPerSec(
-                                upload,
-                                unit as any,
-                                3
-                            );
-                        } else {
-                            this.topProcesses.labels[i].upload.icon.style =
-                                'color:rgba(255,255,255,0.5);';
-                            this.topProcesses.labels[i].upload.value.text = '-';
-                        }
-
-                        if(download > 0) {
-                            const downloadColor =
-                                Config.get_string('network-menu-arrow-color2') ??
-                                'rgba(214,29,29,1.0)';
-                            this.topProcesses.labels[i].download.icon.style =
-                                `color:${downloadColor};`;
-                            this.topProcesses.labels[i].download.value.text =
-                                Utils.formatBytesPerSec(download, unit as any, 3);
-                        } else {
-                            this.topProcesses.labels[i].download.icon.style =
-                                'color:rgba(255,255,255,0.5);';
-                            this.topProcesses.labels[i].download.value.text = '-';
-                        }
-                    }
-
-                    if(this.topProcessesPopup && this.topProcessesPopup.processes) {
-                        const popupElement = this.topProcessesPopup.processes.get(i);
-                        if(popupElement) {
-                            popupElement.label.show();
-                            popupElement.label.text = process.exec;
-
-                            if(popupElement.description) {
-                                popupElement.description.show();
-                                popupElement.description.text = process.cmd;
-                            }
-
-                            popupElement.upload.container.show();
-                            if(upload > 0) {
-                                const uploadColor =
-                                    Config.get_string('network-menu-arrow-color1') ??
-                                    'rgba(29,172,214,1.0)';
-                                popupElement.upload.icon.style = `color:${uploadColor};`;
-                                popupElement.upload.value.text = Utils.formatBytesPerSec(
-                                    upload,
-                                    unit as any,
-                                    3
-                                );
-                            } else {
-                                popupElement.upload.icon.style = 'color:rgba(255,255,255,0.5);';
-                                popupElement.upload.value.text = '-';
-                            }
-
-                            popupElement.download.container.show();
-                            if(download > 0) {
-                                const downloadColor =
-                                    Config.get_string('network-menu-arrow-color2') ??
-                                    'rgba(214,29,29,1.0)';
-                                popupElement.download.icon.style = `color:${downloadColor};`;
-                                popupElement.download.value.text = Utils.formatBytesPerSec(
-                                    download,
-                                    unit as any,
-                                    3
-                                );
-                            } else {
-                                popupElement.download.icon.style = 'color:rgba(255,255,255,0.5);';
-                                popupElement.download.value.text = '-';
-                            }
-                        }
-                    }
+                if(label) {
+                    this.setLoading(label.label, false);
+                    label.label.text = process.exec;
+                    this.setActivity(label.upload.value, label.upload.icon, 'upload', upload);
+                    this.setActivity(
+                        label.download.value,
+                        label.download.icon,
+                        'download',
+                        download
+                    );
+                }
+                if(popup) {
+                    this.setPopupProcessVisible(popup, true);
+                    popup.label.text = process.exec;
+                    if(popup.description) popup.description.text = process.cmd;
+                    this.setActivity(popup.upload.value, popup.upload.icon, 'upload', upload);
+                    this.setActivity(
+                        popup.download.value,
+                        popup.download.icon,
+                        'download',
+                        download
+                    );
                 }
             }
             return;
@@ -2593,19 +1643,20 @@ export default class NetworkMenu extends MenuBase {
 
             if(this.publicIpv6.refreshStatus === RefreshStatus.REFRESHING) {
                 this.publicIpv6.refreshStatus = RefreshStatus.DONE;
-                this.updateIpsFooterLablel();
+                this.updateIpsFooterLabel();
 
                 this.publicIpv6.refreshTimer = GLib.timeout_add_seconds(
                     GLib.PRIORITY_DEFAULT,
                     2,
                     () => {
+                        this.publicIpv6.refreshTimer = 0;
                         this.publicIpv6.refreshStatus = RefreshStatus.IDLE;
-                        this.updateIpsFooterLablel();
+                        this.updateIpsFooterLabel();
                         return GLib.SOURCE_REMOVE;
                     }
                 );
             } else {
-                this.updateIpsFooterLablel();
+                this.updateIpsFooterLabel();
             }
 
             const publicIPv4 = Utils.networkMonitor.getCurrentValue('publicIpv4Address');
@@ -2641,6 +1692,7 @@ export default class NetworkMenu extends MenuBase {
             } else {
                 this.publicIpv6.label.hide();
                 this.publicIpv6.value1.hide();
+                this.publicIpv6.value2.hide();
             }
 
             if(!publicIPv4 && !publicIpv6) {
@@ -2654,218 +1706,34 @@ export default class NetworkMenu extends MenuBase {
         }
         if(code === 'routes') {
             const routes: RouteInfo[] = Utils.networkMonitor.getCurrentValue('routes');
-            if(routes && routes.length > 0) {
-                this.setLoading(this.defaultRouteGateway, false);
-                for(let i = 0; i < 5; i++) {
-                    const route = routes[i];
-
-                    if(i === 0) {
-                        this.defaultRouteDevice.text = route.device;
-                        this.defaultRouteGateway.text = route.gateway;
-                    }
-
-                    const popupRoute = this.routesPopup.routes[i];
-                    if(!popupRoute) break;
-
-                    if(!route) {
-                        popupRoute.titleLabel.hide();
-                        popupRoute.metricLabel.hide();
-                        popupRoute.metricValue.hide();
-                        popupRoute.typeLabel.hide();
-                        popupRoute.typeValue.hide();
-                        popupRoute.deviceLabel.hide();
-                        popupRoute.deviceValue.hide();
-                        popupRoute.destinationLabel.hide();
-                        popupRoute.destinationValue.hide();
-                        popupRoute.gatewayLabel.hide();
-                        popupRoute.gatewayValue.hide();
-                        popupRoute.protocolLabel.hide();
-                        popupRoute.protocolValue.hide();
-                        popupRoute.scopeLabel.hide();
-                        popupRoute.scopeValue.hide();
-                        popupRoute.flagsLabel.hide();
-                        popupRoute.flagsValue.hide();
-                        continue;
-                    }
-
-                    popupRoute.titleLabel.show();
-
-                    popupRoute.metricLabel.show();
-                    popupRoute.metricValue.text = route.metric?.toString() ?? '0';
-                    popupRoute.metricValue.show();
-
-                    popupRoute.typeLabel.show();
-                    popupRoute.typeValue.text = route.type ?? '-';
-                    popupRoute.typeValue.show();
-
-                    popupRoute.deviceLabel.show();
-                    popupRoute.deviceValue.text = route.device;
-                    popupRoute.deviceValue.show();
-
-                    popupRoute.destinationLabel.show();
-                    popupRoute.destinationValue.text = route.destination ?? '-';
-                    popupRoute.destinationValue.show();
-
-                    popupRoute.gatewayLabel.show();
-                    popupRoute.gatewayValue.text = route.gateway ?? '-';
-                    popupRoute.gatewayValue.show();
-
-                    popupRoute.protocolLabel.show();
-                    popupRoute.protocolValue.text = route.protocol ?? '-';
-                    popupRoute.protocolValue.show();
-
-                    popupRoute.scopeLabel.show();
-                    popupRoute.scopeValue.text = route.scope ?? '-';
-                    popupRoute.scopeValue.show();
-
-                    if(route.flags && route.flags.length > 0) {
-                        popupRoute.flagsLabel.show();
-                        popupRoute.flagsValue.text = route.flags.join(', ');
-                        popupRoute.flagsValue.show();
-                    } else {
-                        popupRoute.flagsLabel.hide();
-                        popupRoute.flagsValue.hide();
-                    }
-                }
-            } else {
-                this.setLoading(this.defaultRouteGateway, false);
-                this.defaultRouteDevice.text = '-';
-                this.defaultRouteGateway.text = '-';
-
-                for(const popupRoute of this.routesPopup.routes) {
-                    popupRoute.titleLabel.hide();
-                    popupRoute.metricLabel.hide();
-                    popupRoute.metricValue.text = '';
-                    popupRoute.metricValue.hide();
-                    popupRoute.typeLabel.hide();
-                    popupRoute.typeValue.text = '';
-                    popupRoute.typeValue.hide();
-                    popupRoute.deviceLabel.hide();
-                    popupRoute.deviceValue.text = '';
-                    popupRoute.deviceValue.hide();
-                    popupRoute.destinationLabel.hide();
-                    popupRoute.destinationValue.text = '';
-                    popupRoute.destinationValue.hide();
-                    popupRoute.gatewayLabel.hide();
-                    popupRoute.gatewayValue.text = '';
-                    popupRoute.gatewayValue.hide();
-                    popupRoute.protocolLabel.hide();
-                    popupRoute.protocolValue.text = '';
-                    popupRoute.protocolValue.hide();
-                    popupRoute.scopeLabel.hide();
-                    popupRoute.scopeValue.text = '';
-                    popupRoute.scopeValue.hide();
-                    popupRoute.flagsLabel.hide();
-                    popupRoute.flagsValue.text = '';
-                    popupRoute.flagsValue.hide();
-                }
-            }
+            this.setLoading(this.defaultRouteGateway, false);
+            this.defaultRouteDevice.text = routes?.[0]?.device ?? '-';
+            this.defaultRouteGateway.text = routes?.[0]?.gateway ?? '-';
+            this.updateRoutesPopup(routes ?? []);
             return;
         }
         if(code === 'wireless') {
-            const wirelessDevices: Map<string, NetworkWirelessInfo> =
-                Utils.networkMonitor.getCurrentValue('wireless');
-            if(!wirelessDevices) {
-                for(const info of this.devices.values()) info.wirelessButton.hide();
-            } else {
-                for(const [id, info] of this.devices.entries()) {
-                    const popup = this.devicesWirelessPopup.get(id) as DeviceWirelessPopup;
-                    if(!popup) {
-                        info.wirelessButton.hide();
-                    } else {
-                        const wirelessInfo = wirelessDevices.get(id);
-
-                        if(!wirelessInfo || !wirelessInfo.EESSID) {
-                            info.wirelessButton.hide();
-                        } else {
-                            info.wirelessLabel.text = wirelessInfo.EESSID;
-                            info.wirelessButton.show();
-
-                            if(wirelessInfo.IEEE && popup.IEEEValue) {
-                                popup.IEEELabel?.show();
-                                popup.IEEEValue.show();
-                                popup.IEEEValue.text = wirelessInfo.IEEE;
-                            } else {
-                                popup.IEEELabel?.hide();
-                                popup.IEEEValue?.hide();
-                            }
-
-                            if(wirelessInfo.EESSID && popup.SSIDValue) {
-                                popup.SSIDLabel?.show();
-                                popup.SSIDValue.show();
-                                popup.SSIDValue.text = wirelessInfo.EESSID;
-                            } else {
-                                popup.SSIDLabel?.hide();
-                                popup.SSIDValue?.hide();
-                            }
-
-                            if(wirelessInfo.mode && popup.modeValue) {
-                                popup.modeLabel?.show();
-                                popup.modeValue.show();
-                                popup.modeValue.text = wirelessInfo.mode;
-                            } else {
-                                popup.modeLabel?.hide();
-                                popup.modeValue?.hide();
-                            }
-
-                            if(wirelessInfo.frequency && popup.frequencyValue) {
-                                popup.frequencyLabel?.show();
-                                popup.frequencyValue.show();
-                                popup.frequencyValue.text = wirelessInfo.frequency;
-                            } else {
-                                popup.frequencyLabel?.hide();
-                                popup.frequencyValue?.hide();
-                            }
-
-                            if(wirelessInfo.accessPoint && popup.accessPointValue) {
-                                popup.accessPointLabel?.show();
-                                popup.accessPointValue.show();
-                                popup.accessPointValue.text = wirelessInfo.accessPoint;
-                            } else {
-                                popup.accessPointLabel?.hide();
-                                popup.accessPointValue?.hide();
-                            }
-
-                            if(wirelessInfo.bitRate && popup.bitRateValue) {
-                                popup.bitRateLabel?.show();
-                                popup.bitRateValue.show();
-                                popup.bitRateValue.text = wirelessInfo.bitRate;
-                            } else {
-                                popup.bitRateLabel?.hide();
-                                popup.bitRateValue?.hide();
-                            }
-
-                            if(wirelessInfo.txPower && popup.txPowerValue) {
-                                popup.txPowerLabel?.show();
-                                popup.txPowerValue.show();
-                                popup.txPowerValue.text = wirelessInfo.txPower;
-                            } else {
-                                popup.txPowerLabel?.hide();
-                                popup.txPowerValue?.hide();
-                            }
-
-                            if(wirelessInfo.linkQuality && popup.linkQualityValue) {
-                                popup.linkQualityLabel?.show();
-                                popup.linkQualityValue.show();
-                                popup.linkQualityValue.text = wirelessInfo.linkQuality;
-                            } else {
-                                popup.linkQualityLabel?.hide();
-                                popup.linkQualityValue?.hide();
-                            }
-
-                            if(wirelessInfo.signalLevel && popup.signalLevelValue) {
-                                popup.signalLevelLabel?.show();
-                                popup.signalLevelValue.show();
-                                popup.signalLevelValue.text = wirelessInfo.signalLevel;
-                            } else {
-                                popup.signalLevelLabel?.hide();
-                                popup.signalLevelValue?.hide();
-                            }
-                        }
-                    }
-                }
-            }
+            this.updateWireless();
             return;
+        }
+    }
+
+    private updateWireless() {
+        const wirelessDevices: Map<string, NetworkWirelessInfo> | undefined =
+            Utils.networkMonitor.getCurrentValue('wireless');
+
+        for(const [id, device] of this.devices.entries()) {
+            const popup = this.devicesWirelessPopup.get(id);
+            const info = wirelessDevices?.get(id);
+            if(!popup || !info?.EESSID) {
+                device.wirelessButton.hide();
+                continue;
+            }
+
+            device.wirelessLabel.text = info.EESSID;
+            device.wirelessButton.show();
+            for(const key of Object.keys(popup.rows) as WirelessKey[])
+                this.setRow(popup.rows[key], info[key]);
         }
     }
 
@@ -2894,121 +1762,64 @@ export default class NetworkMenu extends MenuBase {
         this.topProcesses.hoverButton.hide();
     }
 
-    clear(code: string = 'all') {
-        if(code === 'all' || code === 'networkIO') {
-            this.totalUploadSpeedValueLabel.text = '-';
-            this.totalDownloadSpeedValueLabel.text = '-';
+    private get ioUnit(): any {
+        return Config.get_string('network-io-unit');
+    }
+
+    /** Speed next to its arrow, which has got a color only while there is activity */
+    private setActivity(
+        label: St.Label,
+        icon: St.Icon,
+        direction: 'upload' | 'download',
+        bytesPerSec?: number
+    ) {
+        if(!bytesPerSec || bytesPerSec <= 0) {
+            label.text = '-';
+            icon.style = IDLE_ARROW_STYLE;
+            return;
         }
 
-        if(code === 'all' || code === 'devices') {
-            for(const [_id, device] of this.devices.entries()) {
-                device.uploadValueLabel.text = '';
-                device.uploadActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                device.downloadValueLabel.text = '';
-                device.downloadActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-            }
+        const color =
+            direction === 'upload'
+                ? Config.get_string('network-menu-arrow-color1') || 'rgba(29,172,214,1.0)'
+                : Config.get_string('network-menu-arrow-color2') || 'rgba(214,29,29,1.0)';
+        label.text = Utils.formatBytesPerSec(bytesPerSec, this.ioUnit, 3);
+        icon.style = `color:${color};`;
+    }
 
-            for(const [_id, totalsPopup] of this.devicesTotalsPopup.entries()) {
-                if(totalsPopup.totalUploadedValueLabel)
-                    totalsPopup.totalUploadedValueLabel.text = '-';
-                if(totalsPopup.totalDownloadedValueLabel)
-                    totalsPopup.totalDownloadedValueLabel.text = '-';
-                if(totalsPopup.packetsUploadedValueLabel)
-                    totalsPopup.packetsUploadedValueLabel.text = '-';
-                if(totalsPopup.packetsDownloadedValueLabel)
-                    totalsPopup.packetsDownloadedValueLabel.text = '-';
-                if(totalsPopup.errorsUploadValueLabel)
-                    totalsPopup.errorsUploadValueLabel.text = '-';
-                if(totalsPopup.errorsDownloadValueLabel)
-                    totalsPopup.errorsDownloadValueLabel.text = '-';
-            }
-        }
+    private setPopupProcessVisible(process: TopProcess, visible: boolean) {
+        process.label.visible = visible;
+        if(process.description) process.description.visible = visible;
+        process.upload.container.visible = visible;
+        process.download.container.visible = visible;
+    }
 
-        if(code === 'all' || code === 'networkActivity') {
-            if(this.networkActivityPopup) {
-                if(this.networkActivityPopup.totalUploadedValueLabel)
-                    this.networkActivityPopup.totalUploadedValueLabel.text = '-';
-                if(this.networkActivityPopup.totalDownloadedValueLabel)
-                    this.networkActivityPopup.totalDownloadedValueLabel.text = '-';
-                if(this.networkActivityPopup.packetsUploadedValueLabel)
-                    this.networkActivityPopup.packetsUploadedValueLabel.text = '-';
-                if(this.networkActivityPopup.packetsDownloadedValueLabel)
-                    this.networkActivityPopup.packetsDownloadedValueLabel.text = '-';
-                if(this.networkActivityPopup.errorsUploadValueLabel)
-                    this.networkActivityPopup.errorsUploadValueLabel.text = '-';
-                if(this.networkActivityPopup.errorsDownloadValueLabel)
-                    this.networkActivityPopup.errorsDownloadValueLabel.text = '-';
-            }
+    /** Clear elements before updating them (in case of a lagging update) */
+    private clearDevices() {
+        for(const device of this.devices.values()) {
+            device.uploadValueLabel.text = '';
+            device.uploadActivityIcon.style = IDLE_ARROW_STYLE;
+            device.downloadValueLabel.text = '';
+            device.downloadActivityIcon.style = IDLE_ARROW_STYLE;
         }
+        for(const popup of this.devicesTotalsPopup.values()) this.updateTotals(popup);
+    }
 
-        if(code === 'all' || code === 'topProcesses') {
-            if(this.topProcesses) {
-                for(let i = 0; i < NetworkMonitor.TOP_PROCESSES_LIMIT; i++) {
-                    if(this.topProcesses.labels && i < 3) {
-                        this.setLoading(this.topProcesses.labels[i].label, true);
-                        this.topProcesses.labels[i].label.text = '';
-                        this.topProcesses.labels[i].upload.value.text = '';
-                        this.topProcesses.labels[i].upload.icon.style =
-                            'color:rgba(255,255,255,0.5);';
-                        this.topProcesses.labels[i].download.value.text = '';
-                        this.topProcesses.labels[i].download.icon.style =
-                            'color:rgba(255,255,255,0.5);';
-                    }
-                    if(this.topProcessesPopup && this.topProcessesPopup.processes) {
-                        const popupElement = this.topProcessesPopup.processes.get(i);
-                        if(popupElement) {
-                            popupElement.label.text = '';
-                            popupElement.upload.value.text = '';
-                            popupElement.download.value.text = '';
-                            popupElement.label.hide();
-                            popupElement.description?.hide();
-                            popupElement.upload.container.hide();
-                            popupElement.download.container.hide();
-                        }
-                    }
-                }
-            }
-        }
+    private clearTopProcess(process: TopProcess) {
+        process.label.text = '';
+        process.upload.value.text = '';
+        process.upload.icon.style = IDLE_ARROW_STYLE;
+        process.download.value.text = '';
+        process.download.icon.style = IDLE_ARROW_STYLE;
+    }
 
-        if(code === 'all' || code === 'publicIps') {
-            this.publicIPv4.value.text = '';
-            this.publicIpv6.value1.text = '';
-            this.publicIpv6.value2.hide();
-            this.publicIpv6.refreshStatus = RefreshStatus.IDLE;
-            this.updateIpsFooterLablel();
+    private clearTopProcesses() {
+        for(const process of this.topProcesses.labels) {
+            this.clearTopProcess(process);
+            this.setLoading(process.label, true);
         }
-
-        if(code === 'all' || code === 'routes') {
-            this.defaultRouteDevice.text = '';
-            this.defaultRouteGateway.text = '';
-            for(const popupRoute of this.routesPopup.routes) {
-                popupRoute.titleLabel.hide();
-                popupRoute.metricLabel.hide();
-                popupRoute.metricValue.text = '';
-                popupRoute.metricValue.hide();
-                popupRoute.typeLabel.hide();
-                popupRoute.typeValue.text = '';
-                popupRoute.typeValue.hide();
-                popupRoute.deviceLabel.hide();
-                popupRoute.deviceValue.text = '';
-                popupRoute.deviceValue.hide();
-                popupRoute.destinationLabel.hide();
-                popupRoute.destinationValue.text = '';
-                popupRoute.destinationValue.hide();
-                popupRoute.gatewayLabel.hide();
-                popupRoute.gatewayValue.text = '';
-                popupRoute.gatewayValue.hide();
-                popupRoute.protocolLabel.hide();
-                popupRoute.protocolValue.text = '';
-                popupRoute.protocolValue.hide();
-                popupRoute.scopeLabel.hide();
-                popupRoute.scopeValue.text = '';
-                popupRoute.scopeValue.hide();
-                popupRoute.flagsLabel.hide();
-                popupRoute.flagsValue.text = '';
-                popupRoute.flagsValue.hide();
-            }
-        }
+        for(const process of this.topProcessesPopup?.processes?.values() ?? [])
+            this.setPopupProcessVisible(process, false);
     }
 
     override destroy() {

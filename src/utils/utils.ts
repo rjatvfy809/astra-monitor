@@ -162,7 +162,6 @@ export default class Utils {
             'memory bar',
             'memory graph',
             'memory percentage',
-            'memory value',
         ],
         npu: ['icon', 'bar', 'graph', 'percentage'],
         memory: ['icon', 'bar', 'graph', 'percentage', 'value', 'free'],
@@ -191,16 +190,12 @@ export default class Utils {
         return !Utils.runtimeStopped;
     }
 
-    static performanceMap: Map<string, { start: number; mean: number; count: number }> | null =
-        null;
-
     static lastCachedHwmonDevices: number = 0;
     static cachedHwmonDevices: HwMonDevices = new Map();
     static hwmonCacheGeneration: number = 0;
     static explicitZero: boolean = false;
 
     static commandsPath: Map<string, string> | null = null;
-    static commandsPathAsync: Map<string, Promise<string | false>> | null = null;
 
     static init({
         service,
@@ -231,11 +226,14 @@ export default class Utils {
 
         Utils.debug = Config.get_boolean('debug-mode');
         Utils.truncateLogOnOpen = Utils.debug && service === 'astra-monitor';
-        if(Utils.debug && service === 'astra-monitor') {
-            Utils.performanceMap = new Map();
-        }
 
         Utils.configUpdateFixes();
+
+        const updateLegacySubprocess = () => {
+            Utils.useLegacySubprocess = Config.get_boolean('legacy-subprocess');
+        };
+        Config.connect(this, 'changed::legacy-subprocess', updateLegacySubprocess);
+        updateLegacySubprocess();
 
         if(ProcessorMonitor) Utils.processorMonitor = new ProcessorMonitor();
         if(GpuMonitor) Utils.gpuMonitor = new GpuMonitor();
@@ -246,22 +244,15 @@ export default class Utils {
         if(SensorsMonitor) Utils.sensorsMonitor = new SensorsMonitor();
 
         Utils.getCachedHwmonDevicesAsync();
-        Utils.initializeGTop();
+        Utils.gtopPromise = Utils.initializeGTop();
 
         const updateExplicitZero = () => (Utils.explicitZero = Config.get_boolean('explicit-zero'));
         Config.connect(this, 'changed::explicit-zero', updateExplicitZero);
         updateExplicitZero();
-
-        const updateLegacySubprocess = () => {
-            Utils.useLegacySubprocess = Config.get_boolean('legacy-subprocess');
-        };
-        Config.connect(this, 'changed::legacy-subprocess', updateLegacySubprocess);
-        updateLegacySubprocess();
     }
 
     private static resetCommandCaches(commandsPath: Map<string, string> | null) {
         Utils.commandsPath = commandsPath;
-        Utils.commandsPathAsync = commandsPath ? new Map() : null;
         Utils.lspciCached = undefined;
         Utils.lspciPromise = undefined;
         Utils.binaryCaps = new Map();
@@ -279,8 +270,9 @@ export default class Utils {
     }
 
     private static resetUptimeCache() {
-        Utils.cachedUptimeSeconds = 0;
+        if(Utils.uptimeTimer) GLib.source_remove(Utils.uptimeTimer);
         Utils.uptimeTimer = 0;
+        Utils.cachedUptimeSeconds = 0;
     }
 
     static clear() {
@@ -305,7 +297,6 @@ export default class Utils {
         Utils.explicitZero = false;
         Utils.useLegacySubprocess = undefined;
         Utils.xmlParser = null;
-        Utils.performanceMap = null;
 
         Utils.resetCommandCaches(null);
         Utils.resetHwmonCache();
@@ -322,11 +313,6 @@ export default class Utils {
         Utils.extension = undefined;
         Utils.metadata = undefined;
         Config.settings = undefined;
-
-        if(Utils.uptimeTimer) {
-            GLib.source_remove(Utils.uptimeTimer);
-            Utils.uptimeTimer = 0;
-        }
 
         Utils.stopIntelGpuTopCheck();
     }
@@ -359,7 +345,8 @@ export default class Utils {
         }
     }
 
-    static async initializeGTop() {
+    private static gtopPromise?: Promise<void>;
+    private static async initializeGTop() {
         try {
             const res = await import('gi://GTop');
             Utils.GTop = res.default as any;
@@ -497,34 +484,38 @@ export default class Utils {
 
     static getMonitorsOrder(): string[] {
         let monitors = Config.get_json('monitors-order');
-        if(!monitors) monitors = [];
-        if(monitors.length < Utils.defaultMonitors.length) {
-            for(const monitor of Utils.defaultMonitors) {
-                if(!monitors.includes(monitor)) monitors.push(monitor);
-            }
+        if(!Array.isArray(monitors)) monitors = [];
+        const missing = Utils.defaultMonitors.filter(monitor => !monitors.includes(monitor));
+        if(missing.length > 0) {
+            monitors.push(...missing);
             Config.set('monitors-order', JSON.stringify(monitors), 'string');
         }
         return monitors;
     }
 
     static getIndicatorsOrder(category: keyof typeof Utils.defaultIndicators): string[] {
-        let indicators = Config.get_json(category + '-indicators-order');
-        if(!indicators) indicators = [];
-        if(indicators.length < Utils.defaultIndicators[category].length) {
-            for(const indicator of Utils.defaultIndicators[category]) {
-                if(!indicators.includes(indicator)) indicators.push(indicator);
-            }
+        const defaults: string[] = Utils.defaultIndicators[category];
+        const saved = Config.get_json(category + '-indicators-order');
+        const indicators: string[] = Array.isArray(saved)
+            ? saved.filter(indicator => defaults.includes(indicator))
+            : [];
+        const missing = defaults.filter(indicator => !indicators.includes(indicator));
+        if(missing.length > 0 || indicators.length !== saved.length) {
+            indicators.push(...missing);
             Config.set(category + '-indicators-order', JSON.stringify(indicators), 'string');
         }
         return indicators;
     }
 
+    /**
+     * Directory of a command, with its trailing slash, or an empty string when the PATH
+     * is enough to run it. A missing command isn't cached: it may be installed meanwhile.
+     */
     static commandPathLookup(fullCommand: string): string | false {
-        const [command, ..._args] = fullCommand.split(' ');
+        const [command] = fullCommand.split(' ');
 
-        if(Utils.commandsPath!.has(command)) {
-            return Utils.commandsPath!.get(command) ?? false;
-        }
+        const cached = Utils.commandsPath?.get(command);
+        if(cached !== undefined) return cached;
 
         for(const path of [
             '',
@@ -538,20 +529,12 @@ export default class Utils {
             '/opt/bin/',
             '/opt/sbin/',
         ]) {
-            try {
-                const fullPath = path + command;
-                const program = GLib.find_program_in_path(fullPath);
-                if(program) {
-                    const commandPath = path || Utils.getCommandPathFromProgram(command, program);
-                    Utils.commandsPath!.set(command, commandPath);
-                    return commandPath;
-                }
-                if(GLib.file_test(fullPath, GLib.FileTest.IS_EXECUTABLE)) {
-                    Utils.commandsPath!.set(command, path);
-                    return path;
-                }
-            } catch(e: any) {
-                /* EMPTY */
+            // Also checks that it's an executable file and not a folder
+            const program = GLib.find_program_in_path(path + command);
+            if(program) {
+                const commandPath = path || Utils.getCommandPathFromProgram(command, program);
+                Utils.commandsPath?.set(command, commandPath);
+                return commandPath;
             }
         }
         return false;
@@ -562,54 +545,6 @@ export default class Utils {
             return program.slice(0, -command.length);
         }
         return '';
-    }
-
-    static async commandPathLookupAsync(fullCommand: string): Promise<string | false> {
-        const syncPath = Utils.commandPathLookup(fullCommand);
-        if(syncPath !== false) return syncPath;
-
-        const cached = Utils.commandsPathAsync!.get(fullCommand);
-        if(cached) return cached;
-
-        const [command, ..._args] = fullCommand.split(' ');
-        const paths = [
-            '',
-            '/bin/',
-            '/usr/bin/',
-            '/sbin/',
-            '/usr/sbin/',
-            '/usr/local/bin/',
-            '/usr/local/sbin/',
-            '/opt/',
-            '/opt/bin/',
-            '/opt/sbin/',
-        ];
-
-        const tryPath = async (index: number): Promise<string | false> => {
-            if(index >= paths.length) return false;
-            const path = paths[index];
-            try {
-                const result = await Utils.runAsyncCommandOptional(path + fullCommand);
-                if(result !== null) {
-                    const program = path ? null : GLib.find_program_in_path(command);
-                    const commandPath =
-                        path || (program ? Utils.getCommandPathFromProgram(command, program) : '');
-                    Utils.commandsPath!.set(command, commandPath);
-                    return commandPath;
-                }
-            } catch(e: any) {
-                /* EMPTY */
-            }
-            return tryPath(index + 1);
-        };
-
-        const promise = tryPath(0);
-        Utils.commandsPathAsync!.set(fullCommand, promise);
-        return promise;
-    }
-
-    static async hasCommandAsync(fullCommand: string): Promise<boolean> {
-        return (await Utils.commandPathLookupAsync(fullCommand)) !== false;
     }
 
     static async canReadFileAsync(path: string): Promise<boolean> {
@@ -641,11 +576,7 @@ export default class Utils {
     }
 
     static getLmSensorsPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('sensors -v');
-    }
-
-    static async hasLmSensorsAsync(): Promise<boolean> {
-        return (await Utils.getLmSensorsPathAsync()) !== false;
+        return Promise.resolve(Utils.commandPathLookup('sensors -v'));
     }
 
     static hasHwmon(): boolean {
@@ -664,36 +595,24 @@ export default class Utils {
         }
     }
 
-    static hasLscpu(): boolean {
-        return Utils.commandPathLookup('lscpu -V') !== false;
-    }
-
     static getLscpuPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('lscpu --version');
+        return Promise.resolve(Utils.commandPathLookup('lscpu --version'));
     }
 
     static async hasLscpuAsync(): Promise<boolean> {
         return (await Utils.getLscpuPathAsync()) !== false;
     }
 
-    static hasLspci(): boolean {
-        return Utils.commandPathLookup('lspci --version') !== false;
-    }
-
     static getLspciPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('lspci --version');
+        return Promise.resolve(Utils.commandPathLookup('lspci --version'));
     }
 
     static async hasLspciAsync(): Promise<boolean> {
         return (await Utils.getLspciPathAsync()) !== false;
     }
 
-    static hasLsblk(): boolean {
-        return Utils.commandPathLookup('lsblk -V') !== false;
-    }
-
     static getLsblkPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('lsblk -V');
+        return Promise.resolve(Utils.commandPathLookup('lsblk -V'));
     }
 
     static async hasLsblkAsync(): Promise<boolean> {
@@ -705,43 +624,31 @@ export default class Utils {
     }
 
     static getNethogsPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('nethogs -V');
+        return Promise.resolve(Utils.commandPathLookup('nethogs -V'));
     }
 
     static async hasNethogsAsync(): Promise<boolean> {
         return (await Utils.getNethogsPathAsync()) !== false;
     }
 
-    static hasIp(): boolean {
-        return Utils.commandPathLookup('ip -V') !== false;
-    }
-
     static getIpPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('ip -V');
+        return Promise.resolve(Utils.commandPathLookup('ip -V'));
     }
 
     static async hasIpAsync(): Promise<boolean> {
         return (await Utils.getIpPathAsync()) !== false;
     }
 
-    static hasIw(): boolean {
-        return Utils.commandPathLookup('iw --version') !== false;
-    }
-
     static getIwPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('iw --version');
+        return Promise.resolve(Utils.commandPathLookup('iw --version'));
     }
 
     static async hasIwAsync(): Promise<boolean> {
         return (await Utils.getIwPathAsync()) !== false;
     }
 
-    static hasIwconfig(): boolean {
-        return Utils.commandPathLookup('iwconfig --version') !== false;
-    }
-
     static getIwconfigPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('iwconfig --version');
+        return Promise.resolve(Utils.commandPathLookup('iwconfig --version'));
     }
 
     static async hasIwconfigAsync(): Promise<boolean> {
@@ -753,7 +660,7 @@ export default class Utils {
     }
 
     static getIotopPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('iotop --version');
+        return Promise.resolve(Utils.commandPathLookup('iotop --version'));
     }
 
     static async hasIotopAsync(): Promise<boolean> {
@@ -761,35 +668,7 @@ export default class Utils {
     }
 
     static getPkexecPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('pkexec --version');
-    }
-
-    static async hasPkexecAsync(): Promise<boolean> {
-        return (await Utils.getPkexecPathAsync()) !== false;
-    }
-
-    static hasAMDGpu(): boolean {
-        const gpus = Utils.getGPUsList();
-        for(const gpu of gpus) {
-            if(Utils.isAmdGpu(gpu)) return true;
-        }
-        return false;
-    }
-
-    static hasNVidiaGpu(): boolean {
-        const gpus = Utils.getGPUsList();
-        for(const gpu of gpus) {
-            if(Utils.isNvidiaGpu(gpu)) return true;
-        }
-        return false;
-    }
-
-    static hasIntelGpu(): boolean {
-        const gpus = Utils.getGPUsList();
-        for(const gpu of gpus) {
-            if(Utils.isIntelGpu(gpu)) return true;
-        }
-        return false;
+        return Promise.resolve(Utils.commandPathLookup('pkexec --version'));
     }
 
     static isAmdGpu(gpu: GpuInfo) {
@@ -821,69 +700,8 @@ export default class Utils {
     }
 
     static async hasGTop(): Promise<boolean> {
-        while(Utils.GTop === undefined) {
-            // eslint-disable-next-line no-await-in-loop
-            await new Promise(r => {
-                setTimeout(r, 100);
-            });
-        }
-        return Utils.GTop !== false;
-    }
-
-    static filterLspciOutput(
-        lspciOutput: string,
-        keywords: string[],
-        op: 'and' | 'or' = 'or',
-        collect: number = 1
-    ): string[] {
-        const lines = lspciOutput.split('\n');
-        const keywordsLower = keywords.map(keyword => keyword.toLowerCase());
-        const results = [];
-        let collecting = 0;
-
-        let result = [];
-        for(let i = 0; i < lines.length; i++) {
-            if(collecting === 0 && result.length > 0) {
-                results.push(result.join('\n'));
-                result = [];
-            }
-
-            if(collecting > 0) {
-                result.push(lines[i]);
-                collecting--;
-                continue;
-            }
-
-            if(op === 'and') {
-                // check if the line contains all the keywords
-                let containsAll = true;
-                for(const keyword of keywordsLower) {
-                    if(!lines[i].toLowerCase().includes(keyword)) {
-                        containsAll = false;
-                        break;
-                    }
-                }
-                if(!containsAll) continue;
-            } else {
-                // check if the line contains any of the keywords
-                let containsAny = false;
-                for(const keyword of keywordsLower) {
-                    if(lines[i].toLowerCase().includes(keyword)) {
-                        containsAny = true;
-                        break;
-                    }
-                }
-                if(!containsAny) continue;
-            }
-
-            result.push(lines[i]);
-            collecting = collect;
-            collecting--;
-        }
-
-        if(result.length > 0) results.push(result.join('\n'));
-
-        return results;
+        await Utils.gtopPromise;
+        return !!Utils.GTop;
     }
 
     static hasAmdGpuTop(): boolean {
@@ -891,7 +709,7 @@ export default class Utils {
     }
 
     static getAmdGpuTopPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('amdgpu_top --version');
+        return Promise.resolve(Utils.commandPathLookup('amdgpu_top --version'));
     }
 
     static async hasAmdGpuTopAsync(): Promise<boolean> {
@@ -903,19 +721,15 @@ export default class Utils {
     }
 
     static getNvidiaSmiPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('nvidia-smi --version');
+        return Promise.resolve(Utils.commandPathLookup('nvidia-smi --version'));
     }
 
     static async hasNvidiaSmiAsync(): Promise<boolean> {
         return (await Utils.getNvidiaSmiPathAsync()) !== false;
     }
 
-    static hasIntelGpuTop(): boolean {
-        return Utils.commandPathLookup('intel_gpu_top -h') !== false;
-    }
-
     static getIntelGpuTopPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('intel_gpu_top -h');
+        return Promise.resolve(Utils.commandPathLookup('intel_gpu_top -h'));
     }
 
     static async hasIntelGpuTopAsync(): Promise<boolean> {
@@ -1002,15 +816,12 @@ export default class Utils {
             coreId => `/sys/devices/system/cpu/cpu${coreId}/cpufreq/scaling_cur_freq`
         );
         const results = await Promise.all(paths.map(path => Utils.canReadFileAsync(path)));
-        return results.every(result => result);
-    }
-
-    static hasPs(): boolean {
-        return Utils.commandPathLookup('ps -V') !== false;
+        // Offline cores have no frequency
+        return results.some(result => result);
     }
 
     static getPsPathAsync(): Promise<string | false> {
-        return Utils.commandPathLookupAsync('ps -V');
+        return Promise.resolve(Utils.commandPathLookup('ps -V'));
     }
 
     static async hasPsAsync(): Promise<boolean> {
@@ -1043,7 +854,7 @@ export default class Utils {
         'kB-kiB': { base: 1024, mult: 1, labels: [' B', 'kB', 'MB', 'GB', 'TB'] },
         'kB-KB': { base: 1000, mult: 1, labels: [' B', 'kB', 'MB', 'GB', 'TB'] },
         kiB: { base: 1024, mult: 1, labels: [' B', 'kiB', 'MiB', 'GiB', 'TiB'] },
-        KiB: { base: 1024, mult: 1, labels: [' B/s', 'KiB', 'MiB', 'GiB', 'TiB'] },
+        KiB: { base: 1024, mult: 1, labels: [' B', 'KiB', 'MiB', 'GiB', 'TiB'] },
         KB: { base: 1000, mult: 1, labels: [' B', 'KB', 'MB', 'GB', 'TB'] },
         'k ': { base: 1000, mult: 1, labels: [' ', 'k', 'M', 'G', 'T'] },
         Ki: { base: 1024, mult: 1, labels: ['  ', 'Ki', 'Mi', 'Gi', 'Ti'] },
@@ -1188,8 +999,8 @@ export default class Utils {
             if(parts[0].length >= maxNumbers && !forceDecimals) {
                 result = parts[0]; // If the integer part is already at max length, ignore decimal part
             } else {
-                const decimalPart = parts[1].substr(0, maxNumbers - parts[0].length);
-                result = parts[0] + '.' + decimalPart.padEnd(maxNumbers - parts[0].length, '0');
+                const decimals = Math.max(0, maxNumbers - parts[0].length);
+                result = decimals > 0 ? parts[0] + '.' + parts[1].slice(0, decimals) : parts[0];
             }
         } else if(forceDecimals) {
             result = result + '.' + '0'.repeat(maxNumbers - result.length);
@@ -1367,25 +1178,26 @@ export default class Utils {
     static cachedLmSensorSources?: { value: any; text: string }[];
     static sensorSourcesPromise?: Promise<{ value: any; text: string }[]>;
 
+    /** Name of a hwmon device, followed by its address when others have the same name */
+    static getHwmonDeviceLabel(deviceName: string, devices: HwMonDevices): string {
+        const [name, address] = deviceName.split('-{$');
+        const label = Utils.capitalize(name);
+        if(address === undefined) return label;
+
+        let count = 0;
+        for(const other of devices.keys()) if(other.split('-{$')[0] === name) count++;
+        return count > 1 ? `${label} - ${address.replace(/}$/, '')}` : label;
+    }
+
     static getHwmonSensorSources(): { value: any; text: string }[] {
         const sensors: { value: any; text: string }[] = [];
         const hwmonDevices = Utils.getCachedHwmonDevices();
 
-        const deviceNames = [];
-        for(const deviceName of hwmonDevices.keys()) deviceNames.push(deviceName.split('-{$')[0]);
-
         for(const [deviceName, sensorsMap] of hwmonDevices) {
+            const deviceLabel = Utils.getHwmonDeviceLabel(deviceName, hwmonDevices);
+
             for(const [sensorName, attributes] of sensorsMap) {
                 for(const [attrName, attr] of attributes) {
-                    let deviceLabel;
-
-                    const split = deviceName.split('-{$');
-                    if(deviceNames.filter(name => name === split[0]).length === 1)
-                        deviceLabel = Utils.capitalize(split[0]);
-                    else
-                        deviceLabel =
-                            Utils.capitalize(split[0]) + ' - ' + split[1].replace(/}$/, '');
-
                     const sensorLabel = Utils.capitalize(sensorName);
                     const attrLabel = Utils.capitalize(attrName);
                     const type = Utils.capitalize(attr.type);
@@ -1402,10 +1214,6 @@ export default class Utils {
         }
 
         return sensors;
-    }
-
-    static getSensorSources(): { value: any; text: string }[] {
-        return [...Utils.getHwmonSensorSources(), ...(Utils.cachedLmSensorSources ?? [])];
     }
 
     static async getSensorSourcesAsync(): Promise<{ value: any; text: string }[]> {
@@ -1443,50 +1251,6 @@ export default class Utils {
                     Utils.cachedLmSensorSources = lmSensorsSources;
                     sensors.push(...lmSensorsSources);
                 }
-
-                /*if((await Utils.getGPUsListAsync()).some(gpu => Utils.isAmdGpu(gpu))) {
-                    //TODO: add support for amdgpu_top sensors
-                    if(await Utils.hasAmdGpuTopAsync()) {
-                        const path = await Utils.getAmdGpuTopPathAsync();
-                        if(path !== false) {
-                            const stdoutString = await Utils.runAsyncCommandOptional(
-                                `${path}amdgpu_top -J -n 1`
-                            );
-
-                            if(stdoutString && stdoutString.length > 0) {
-                                const parsedData = JSON.parse(stdoutString);
-
-                                if(parsedData.devices && parsedData.devices.length > 0) {
-                                    for(const gpuId in parsedData.devices) {
-                                        const gpu = parsedData.devices[gpuId];
-
-                                        if(
-                                            Object.prototype.hasOwnProperty.call(gpu, 'Info') &&
-                                            Object.prototype.hasOwnProperty.call(
-                                                gpu.Info,
-                                                'DeviceName'
-                                            ) &&
-                                            Object.prototype.hasOwnProperty.call(gpu, 'Sensors')
-                                        ) {
-                                            for(const sensor in gpu.Sensors) {
-                                                Utils.log('sensor: ' + sensor);
-                                                sensors.push({
-                                                    value: {
-                                                        service: 'amdgpu_top',
-                                                        path: [gpuId, sensor],
-                                                    },
-                                                    text: gpu.Info.DeviceName + ' -> ' + sensor,
-                                                });
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Utils.log('No AMD GPU data found or amdgpu_top command failed');
-                            }
-                        }
-                    }
-                }*/
             } catch(e: any) {
                 Utils.log('Error getting lm-sensors sources: ' + e);
             }
@@ -1547,29 +1311,15 @@ export default class Utils {
         return commandName.replace(/[\r\n]/g, '');
     }
 
-    static parseSize(size: string): number {
-        const sizeRegex = /^([\d,.]+)([KMGTP]?)$/;
-        const match = sizeRegex.exec(size);
+    /** Command line of a process, or its name in brackets for kernel threads */
+    static async readProcessCommandAsync(pid: number): Promise<string> {
+        const cmdline = await Utils.readFileAsync(`/proc/${pid}/cmdline`, true);
+        // eslint-disable-next-line no-control-regex
+        const cmd = cmdline.replace(/\u0000/g, ' ').trim();
+        if(cmd) return cmd;
 
-        if(!match) return Number.NaN;
-
-        const value = parseFloat(match[1].replace(',', '.'));
-        const unit = match[2].toLowerCase();
-
-        if(Number.isNaN(value)) return Number.NaN;
-
-        switch(unit) {
-            case 'k':
-                return Math.round(value * 1000);
-            case 'm':
-                return Math.round(value * 1000 * 1000);
-            case 'g':
-                return Math.round(value * 1000 * 1000 * 1000);
-            case 't':
-                return Math.round(value * 1000 * 1000 * 1000 * 1000);
-            default:
-                return value;
-        }
+        const name = (await Utils.readFileAsync(`/proc/${pid}/comm`, true)).trim();
+        return name ? `[${name}]` : '';
     }
 
     static getCPUModelShortify(model: string): string {
@@ -1698,23 +1448,30 @@ export default class Utils {
 
     private static parseLspciGpuList(lspciOutput: string): GpuInfo[] {
         const gpus: GpuInfo[] = [];
-        const filteredOutputs = Utils.filterLspciOutput(
-            lspciOutput,
-            ['vga', 'display controller', '3d controller'],
-            'or',
-            5
-        );
 
-        for(const filtered of filteredOutputs) {
-            // remove unrelated lines and tabs
-            const lines = filtered.split('\n');
-            for(let i = lines.length - 1; i >= 1; i--) {
-                if(lines[i].startsWith('\t')) lines[i] = lines[i].substring(1);
-                else lines.splice(i, lines.length - i);
-            }
+        // The attributes of a device follow it, indented by a tab
+        const devices: string[][] = [];
+        for(const line of lspciOutput.split('\n')) {
+            if(line.startsWith('\t')) devices[devices.length - 1]?.push(line.trim());
+            else if(line.trim()) devices.push([line]);
+        }
+
+        for(const [header, ...attributes] of devices) {
+            // Display controllers have the PCI class 03xx
+            if(!/\[03[\da-f]{2}\]:/i.test(header)) continue;
+
+            const getAttribute = (name: string) =>
+                attributes
+                    .find(line => line.startsWith(name + ':'))
+                    ?.slice(name.length + 1)
+                    .trim();
+            const getList = (name: string) =>
+                getAttribute(name)
+                    ?.split(',')
+                    .map(value => value.trim());
 
             // parse address
-            let firstLine = lines[0];
+            let firstLine = header;
             const addressRegex =
                 /^((?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-9a-fA-F]) /;
             const addressMatch = addressRegex.exec(firstLine);
@@ -1749,43 +1506,12 @@ export default class Utils {
             }
             vendor = vendor.replace(regex, '').trim();
 
-            if(lines.length < 2) {
-                Utils.warn('Error getting GPUs list: lines length < 2');
-                continue;
-            }
-            const modelLine = lines[1].split(':');
-            if(modelLine.length < 2) {
-                Utils.warn('Error getting GPUs list: model line missmatch');
-                continue;
-            }
-            modelLine.shift();
-            let model = modelLine.join(':').trim();
-            model = model.replace(regex, '').trim();
+            // Some devices, like the virtual ones, have no subsystem
+            const subsystem = getAttribute('Subsystem');
+            const model = subsystem ? subsystem.replace(regex, '').trim() : vendor;
 
-            // parse drivers and modules
-            let drivers = null;
-            if(lines.length >= 3) {
-                const driverLine = lines[2].split(':');
-                if(driverLine.length >= 2) {
-                    driverLine.shift();
-                    drivers = driverLine
-                        .join(':')
-                        .split(',')
-                        .map(line => line.trim());
-                }
-            }
-
-            let modules = null;
-            if(lines.length >= 4) {
-                const moduleLine = lines[3].split(':');
-                if(moduleLine.length >= 2) {
-                    moduleLine.shift();
-                    modules = moduleLine
-                        .join(':')
-                        .split(',')
-                        .map(line => line.trim());
-                }
-            }
+            const drivers = getList('Kernel driver in use');
+            const modules = getList('Kernel modules');
 
             // add to cached list
             const gpu: GpuInfo = {
@@ -2183,13 +1909,6 @@ export default class Utils {
             let dir;
             try {
                 dir = Gio.File.new_for_path(path);
-
-                // Check if the directory exists
-                // This is blocking, no need to check
-                /*if(!dir.query_exists(null)) {
-                    reject(new Error('Directory does not exist'));
-                    return;
-                }*/
             } catch(e: any) {
                 reject(new Error(`Error creating directory object: ${e.message}`));
                 return;
@@ -2337,13 +2056,6 @@ export default class Utils {
             let file;
             try {
                 file = Gio.File.new_for_path(path);
-
-                // Check if the file exists
-                // This is blocking, no need to check
-                /*if(!file.query_exists(null)) {
-                    reject(new Error('File does not exist'));
-                    return;
-                }*/
             } catch(e: any) {
                 if(emptyOnFail) resolve('');
                 else reject(new Error(`Error creating file object: ${e.message}`));
@@ -2811,44 +2523,6 @@ export default class Utils {
         return Utils.xmlParser.parse(xml, skips, maxLockMs);
     }
 
-    static performanceStart(name: string) {
-        if(!Utils.debug) return;
-        let performance = Utils.performanceMap?.get(name);
-        if(!performance) {
-            performance = { start: GLib.get_monotonic_time(), mean: 0, count: 0 };
-        } else {
-            performance.start = GLib.get_monotonic_time();
-        }
-        Utils.performanceMap?.set(name, performance);
-    }
-
-    static performanceEnd(name: string) {
-        if(!Utils.debug) return;
-
-        const performance = Utils.performanceMap?.get(name);
-        if(performance) {
-            const end = GLib.get_monotonic_time();
-            const time = (end - performance.start) / 1000;
-            performance.mean =
-                (performance.mean * performance.count + time) / (performance.count + 1);
-            performance.count++;
-            Utils.log(
-                `${name} took ${performance.mean.toFixed(2)}ms (mean: ${performance.mean.toFixed(2)}ms)`
-            );
-            Utils.performanceMap?.set(name, {
-                start: GLib.get_monotonic_time(),
-                mean: performance.mean,
-                count: performance.count,
-            });
-        }
-    }
-
-    static convertCharListToString(value: number[]): string {
-        const firstNullIndex = value.indexOf(0);
-        if(firstNullIndex === -1) return String.fromCharCode.apply(null, value);
-        else return String.fromCharCode.apply(null, value.slice(0, firstNullIndex));
-    }
-
     static roundFloatingPointNumber(num: number): number {
         const numStr = num.toString();
         const decimalIndex = numStr.indexOf('.');
@@ -2991,9 +2665,7 @@ export default class Utils {
 
         //migrate/clean experimental-features (v41 => v42)
         let experimentalFeatures = Config.get_json('experimental-features');
-        if(!experimentalFeatures) {
-            experimentalFeatures = [];
-        }
+        if(!Array.isArray(experimentalFeatures)) experimentalFeatures = [];
 
         //Clean Removed Experimental Features
         experimentalFeatures = experimentalFeatures.filter((feature: string) =>
@@ -3137,10 +2809,6 @@ export default class Utils {
     private static nethogsCaps: boolean | undefined = undefined;
     static nethogsHasCapsCached(): boolean | undefined {
         return Utils.nethogsCaps;
-    }
-
-    static nethogsHasCaps(): boolean {
-        return Utils.nethogsCaps ?? false;
     }
 
     static async nethogsHasCapsAsync(): Promise<boolean> {

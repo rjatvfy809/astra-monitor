@@ -22,42 +22,30 @@ import GObject from 'gi://GObject';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
-import { gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
-
 import GraphBase, { CairoContext, GraphProps } from '../graph.js';
 import Config from '../config.js';
 import Utils, { Color } from '../utils/utils.js';
 import { GenericGpuInfo } from './gpuMonitor.js';
 
-type GpuActivityGraphProps = GraphProps & {
-    //breakdownConfig?: string;
-};
-
 type HistoryData = Map<string, GenericGpuInfo>;
 
 export default GObject.registerClass(
     class GpuActivityGraph extends GraphBase<HistoryData> {
-        //private breakdownConfig?: string;
         private colors!: Color[];
         private bgColor!: Color;
 
         private axis100Label?: St.Label;
         private axis50Label?: St.Label;
         private axis0Label?: St.Label;
-        private thenLabel?: St.Label;
-        private nowLabel?: St.Label;
 
-        constructor(params: GpuActivityGraphProps) {
+        constructor(params: GraphProps) {
             super(params);
-
-            //this.breakdownConfig = params.breakdownConfig;
 
             Config.connect(
                 this,
                 'changed::gpu-header-activity-graph-color1',
                 this.setStyle.bind(this)
             );
-            //Config.connect(this, 'changed::gpu-header-activity-graph-color2', this.setStyle.bind(this));
         }
 
         setStyle() {
@@ -68,7 +56,6 @@ export default GObject.registerClass(
                     Config.get_string('gpu-header-activity-graph-color1'),
                     'rgba(29,172,214,1.0)'
                 ),
-                //Utils.parseRGBA(Config.get_string('gpu-header-activity-graph-color2'), 'rgba(214,29,29,1.0)')
             ];
 
             let bg = 'rgba(0,0,0,0.2)';
@@ -111,15 +98,7 @@ export default GObject.registerClass(
             this.axis0Label = new St.Label({ text: '0%', yAlign: Clutter.ActorAlign.END });
             this.historyGrid.attach(this.axis0Label, 2, 2, 1, 1);
 
-            const seconds = Utils.gpuMonitor.historyLength * Config.get_double('gpu-update');
-            const limitInMins = seconds / 60;
-            const startLabel = (ngettext('%d min ago', '%d mins ago', limitInMins) as any).format(
-                limitInMins
-            );
-            this.thenLabel = new St.Label({ text: startLabel });
-            this.historyGrid.attach(this.thenLabel, 0, 3, 1, 1);
-            this.nowLabel = new St.Label({ text: _('now') });
-            this.historyGrid.attach(this.nowLabel, 1, 3, 1, 1);
+            this.addTimeLabels(Utils.gpuMonitor.historyLength, 'gpu-update');
         }
 
         repaint() {

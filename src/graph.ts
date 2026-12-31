@@ -22,6 +22,8 @@ import GObject from 'gi://GObject';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 
+import { gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
+
 import Utils from './utils/utils.js';
 import Config from './config.js';
 import Signal from './signal.js';
@@ -53,6 +55,8 @@ export default GObject.registerClass(
         protected grid?: St.Widget;
         protected historyGrid?: Clutter.GridLayout;
         protected history?: T[];
+        protected thenLabel?: St.Label;
+        protected nowLabel?: St.Label;
         private cleanedUp: boolean = false;
 
         constructor(params: GraphProps = {}) {
@@ -107,6 +111,27 @@ export default GObject.registerClass(
 
         buildHistoryGrid() {
             Utils.error('buildHistoryGrid MUST BE OVERWRITTEN');
+        }
+
+        /** Labels under the chart: the time covered by the history and 'now' */
+        protected addTimeLabels(historyLength: number, updateKey: string) {
+            if(!this.historyGrid) return;
+
+            const getStartText = () => {
+                const seconds = historyLength * Config.get_double(updateKey);
+                const minutes = Math.max(1, Math.round(seconds / 60));
+                return (ngettext('%d min ago', '%d mins ago', minutes) as any).format(minutes);
+            };
+
+            const thenLabel = new St.Label({ text: getStartText() });
+            this.thenLabel = thenLabel;
+            this.historyGrid.attach(thenLabel, 0, 3, 1, 1);
+            this.nowLabel = new St.Label({ text: _('now') });
+            this.historyGrid.attach(this.nowLabel, 1, 3, 1, 1);
+
+            Config.connect(this, `changed::${updateKey}`, () => {
+                thenLabel.text = getStartText();
+            });
         }
 
         repaint() {

@@ -10,7 +10,8 @@ EXTENSION_NAME="monitor@astraext.github.io"
 XEPHYR_DISPLAY=":2"
 RESOLUTION=1867x1050 # this fits my 4th monitor perfectly, change it to your needs
 
-EXTENSION_DIR=$(dirname "$0") # Assumes pack.sh is in the main directory
+EXTENSION_DIR=$(dirname "$(realpath "$0")")
+cd "$EXTENSION_DIR" || exit 1
 DIST_DIR="${EXTENSION_DIR}/dist"
 
 # Check GNOME Shell version to determine if --nested flag is supported
@@ -31,13 +32,10 @@ else
 fi
 log_message "Detected GNOME Shell version: $GNOME_VERSION (using: $GNOME_SHELL_CMD)"
 
-# Check if schemas are compiled
-if [ ! -f ./schemas/gschemas.compiled ]; then
-    command -v glib-compile-schemas >/dev/null 2>&1 || { echo >&2 "glib-compile-schemas is required but it's not installed. Aborting."; exit 1; }
-    
-    log_message "Compiling schemas..."
-    glib-compile-schemas ./schemas
-fi
+# Always compile the schemas: with an outdated file the extension doesn't start
+command -v glib-compile-schemas >/dev/null 2>&1 || { echo >&2 "glib-compile-schemas is required but it's not installed. Aborting."; exit 1; }
+log_message "Compiling schemas..."
+glib-compile-schemas ./schemas || exit 1
 
 # Check if tsc is installed
 command -v tsc >/dev/null 2>&1 || { log_message "Error: tsc is required but it's not installed. Aborting."; exit 1; }
@@ -60,7 +58,7 @@ mkdir -p "$DIST_DIR"
 cp -r "${EXTENSION_DIR}/build/"* "${DIST_DIR}/"
 
 # Files and directories to include
-INCLUDE_FILES="metadata.json stylesheet.css README.md RELEASES.md LICENSE schemas icons po"
+INCLUDE_FILES="metadata.json stylesheet.css README.md RELEASES.md LICENSE schemas icons po ROADMAP.md COMPARISON.md"
 
 # Copy files to dist directory
 for file in $INCLUDE_FILES; do
@@ -145,30 +143,19 @@ if [ "$USE_XEPHYR" -eq 1 ]; then
     export WAYLAND_DISPLAY=wayland-1
 fi
 
-# Start DBus session and capture its PID
-export DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)
-export DBUS_SESSION_BUS_PID=$!
 export ASTRA_MONITOR_NESTED_SESSION=1
 
+# With its own D-Bus session
 dbus-run-session -- $GNOME_SHELL_CMD &
-sleep 1
+SESSION_PID=$!
 
 cleanup() {
     log_message "Terminating gnome-shell..."
-    pkill -f "$GNOME_SHELL_CMD"
-    sleep 0.5
-    wait $(pgrep -f "$GNOME_SHELL_CMD")
-    sleep 0.5
-
-    # Kill the DBus session
-    if [ -n "$DBUS_SESSION_BUS_PID" ]; then
-        kill $DBUS_SESSION_BUS_PID
-    fi
+    pkill -P "$SESSION_PID" 2>/dev/null
+    wait "$SESSION_PID"
 }
 
 trap cleanup EXIT INT TERM
 
-wait $(pgrep -f "$GNOME_SHELL_CMD")
-
-sleep 0.5
+wait "$SESSION_PID"
 exit 0

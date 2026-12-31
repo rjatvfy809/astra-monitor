@@ -101,9 +101,9 @@ export default class ProfilesMenu extends PopupMenu.PopupMenu {
                 can_focus: false,
             });
             item.actor.xAlign = Clutter.ActorAlign.CENTER;
-            (item.label.style = profile === currentProfile ? 'font-weight: bold;' : ''),
-                (item.sensitive = profile !== currentProfile),
-                this.addMenuItem(item);
+            item.label.style = profile === currentProfile ? 'font-weight: bold;' : '';
+            item.sensitive = profile !== currentProfile;
+            this.addMenuItem(item);
 
             item.connect('activate', () => {
                 Config.set('current-profile', profile, 'string');

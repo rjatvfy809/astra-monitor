@@ -72,7 +72,12 @@ export default class CommandHelper {
 
             return stdoutContent.trim();
         } catch(e: any) {
-            proc!.force_exit();
+            /*! The subprocess may be missing or already gone: killing it is best-effort */
+            try {
+                proc?.force_exit();
+            } catch(_) {
+                /* empty */
+            }
             throw new Error(`Failed to run CommandHelper: ${e.message}`);
         } finally {
             try {

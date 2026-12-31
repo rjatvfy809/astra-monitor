@@ -1157,7 +1157,7 @@ msgstr "<b>下载</b> IO 历史图颜色。"
 
 #: src/prefs/network.js:263
 msgid ""
-"'NetHogs' not installed or not configured appopriately: you won't be able to "
+"'NetHogs' not installed or not configured appropriately: you won't be able to "
 "monitor process network activity! Check the documentation for more "
 "information."
 msgstr ""

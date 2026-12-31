@@ -78,6 +78,13 @@ export type NetworkWirelessInfo = {
 };
 
 export default class NetworkMonitor extends Monitor {
+    /**
+     * Bridges, containers, virtual machines, VPNs...: their traffic either never leaves the
+     * computer or goes through another interface too, so the totals would count it twice.
+     */
+    private static readonly LAYERED_INTERFACES =
+        /^(veth|br\d|br-|docker|podman|cni|flannel|cali|virbr|vnet|vmnet|vboxnet|lxcbr|lxdbr|tun|tap|wg|tailscale|bond|team|macvlan|macvtap)/;
+
     //TODO: maybe make this configurable
     static get TOP_PROCESSES_LIMIT() {
         return 10;
@@ -129,10 +136,7 @@ export default class NetworkMonitor extends Monitor {
         this.dataSourcesInit();
 
         const enabled = Config.get_boolean('network-header-show');
-        if(enabled) {
-            this.updatePublicIps();
-            this.start();
-        }
+        if(enabled) this.start();
 
         Config.connect(this, 'changed::network-header-show', () => {
             if(Config.get_boolean('network-header-show')) this.start();
@@ -467,6 +471,8 @@ export default class NetworkMonitor extends Monitor {
                 });
             }
 
+            if(NetworkMonitor.LAYERED_INTERFACES.test(interfaceName)) continue;
+
             bytesUploaded += parseInt(fields[9]);
             bytesDownloaded += parseInt(fields[1]);
 
@@ -531,6 +537,8 @@ export default class NetworkMonitor extends Monitor {
                     errorsDownload: netload.errors_in,
                 });
             }
+
+            if(NetworkMonitor.LAYERED_INTERFACES.test(interfaceName)) continue;
 
             bytesUploaded += netload.bytes_out;
             bytesDownloaded += netload.bytes_in;
@@ -602,11 +610,14 @@ export default class NetworkMonitor extends Monitor {
         }
 
         let interval = (now - this.previousNetworkIO.time) / 1000000;
-        let bytesUploadedPerSec = Math.round(
-            (bytesUploaded - this.previousNetworkIO.bytesUploaded) / interval
+        // The totals drop when an interface disappears
+        let bytesUploadedPerSec = Math.max(
+            0,
+            Math.round((bytesUploaded - this.previousNetworkIO.bytesUploaded) / interval)
         );
-        let bytesDownloadedPerSec = Math.round(
-            (bytesDownloaded - this.previousNetworkIO.bytesDownloaded) / interval
+        let bytesDownloadedPerSec = Math.max(
+            0,
+            Math.round((bytesDownloaded - this.previousNetworkIO.bytesDownloaded) / interval)
         );
 
         if(bytesUploadedPerSec > this.detectedMaxSpeeds.bytesUploadedPerSec)
@@ -648,11 +659,15 @@ export default class NetworkMonitor extends Monitor {
 
                 const previousData = this.previousDetailedNetworkIO.devices.get(deviceName);
                 if(previousData) {
-                    bytesUploadedPerSec = Math.round(
-                        (deviceBytesUploaded - previousData.bytesUploaded) / interval
+                    bytesUploadedPerSec = Math.max(
+                        0,
+                        Math.round((deviceBytesUploaded - previousData.bytesUploaded) / interval)
                     );
-                    bytesDownloadedPerSec = Math.round(
-                        (deviceBytesDownloaded - previousData.bytesDownloaded) / interval
+                    bytesDownloadedPerSec = Math.max(
+                        0,
+                        Math.round(
+                            (deviceBytesDownloaded - previousData.bytesDownloaded) / interval
+                        )
                     );
                     finalData.set(deviceName, {
                         totalBytesUploaded: deviceBytesUploaded,
@@ -678,6 +693,8 @@ export default class NetworkMonitor extends Monitor {
     private startPublicIpsUpdater() {
         if(this.publicIpsUpdaterID !== null) return;
 
+        // Stopping resets the known addresses
+        this.updatePublicIps();
         this.publicIpsUpdaterID = GLib.timeout_add_seconds(
             GLib.PRIORITY_DEFAULT,
             60 * 5, // 5 minute
@@ -697,6 +714,9 @@ export default class NetworkMonitor extends Monitor {
     }
 
     public updatePublicIps(force: boolean = false): boolean {
+        // Disabled: don't contact the address providers
+        if(!Config.get_boolean('network-header-show')) return GLib.SOURCE_CONTINUE;
+
         const task = this.updatePublicIpsTask;
         task.run(async () => {
             this.lastIpsUpdate = GLib.get_monotonic_time();
@@ -709,7 +729,7 @@ export default class NetworkMonitor extends Monitor {
         }).catch(() => {
             /* EMPTY */
         });
-        return true;
+        return GLib.SOURCE_CONTINUE;
     }
 
     private resetIPv4(): boolean {
@@ -807,6 +827,9 @@ export default class NetworkMonitor extends Monitor {
             const deviceName = lines[0].split(' ')[0];
             if(!deviceName) continue;
 
+            if(this.ignored.includes(deviceName)) continue;
+            if(this.ignoredRegex !== null && this.ignoredRegex.test(deviceName)) continue;
+
             lines[0] = lines[0].substring(deviceName.length);
 
             const info: NetworkWirelessInfo = { name: deviceName };
@@ -814,17 +837,17 @@ export default class NetworkMonitor extends Monitor {
             for(const line of lines) {
                 const pairs = line.trim().split(/\s{2,}/);
                 for(const pair of pairs) {
-                    if(pair.startsWith('IEEE')) info.IEEE = pair.split(':')[1];
-                    else if(pair.startsWith('ESSID'))
-                        info.EESSID = pair.split(':')[1].replace(/^"|"$/g, '');
-                    else if(pair.startsWith('Mode')) info.mode = pair.split(':')[1];
-                    else if(pair.startsWith('Frequency')) info.frequency = pair.split(':')[1];
-                    else if(pair.startsWith('Access Point'))
-                        info.accessPoint = pair.substring(pair.indexOf(':') + 1).trim();
-                    else if(pair.startsWith('Bit Rate')) info.bitRate = pair.split('=')[1];
-                    else if(pair.startsWith('Tx-Power')) info.txPower = pair.split('=')[1];
-                    else if(pair.startsWith('Link Quality')) info.linkQuality = pair.split('=')[1];
-                    else if(pair.startsWith('Signal level')) info.signalLevel = pair.split('=')[1];
+                    // Fixed values follow a colon or an equal sign, e.g. 'Bit Rate:54 Mb/s'
+                    const value = pair.replace(/^[^:=]*[:=]\s*/, '').trim();
+                    if(pair.startsWith('IEEE')) info.IEEE = pair.slice('IEEE'.length).trim();
+                    else if(pair.startsWith('ESSID')) info.EESSID = value.replace(/^"|"$/g, '');
+                    else if(pair.startsWith('Mode')) info.mode = value;
+                    else if(pair.startsWith('Frequency')) info.frequency = value;
+                    else if(pair.startsWith('Access Point')) info.accessPoint = value;
+                    else if(pair.startsWith('Bit Rate')) info.bitRate = value;
+                    else if(pair.startsWith('Tx-Power')) info.txPower = value;
+                    else if(pair.startsWith('Link Quality')) info.linkQuality = value;
+                    else if(pair.startsWith('Signal level')) info.signalLevel = value;
                 }
             }
 
@@ -877,11 +900,12 @@ export default class NetworkMonitor extends Monitor {
                         data.accessPoint = mac[0];
 
                         for(const line of lines) {
-                            const parts = line.split(':');
-                            if(parts.length < 2) continue;
+                            // The network name may contain colons too
+                            const separator = line.indexOf(':');
+                            if(separator === -1) continue;
 
-                            const key = parts[0].trim();
-                            const value = parts[1].trim();
+                            const key = line.slice(0, separator).trim();
+                            const value = line.slice(separator + 1).trim();
 
                             if(key === 'SSID') data.EESSID = value;
                             else if(key === 'freq') data.frequency = value + ' MHz';
@@ -996,7 +1020,8 @@ export default class NetworkMonitor extends Monitor {
             for(const line of lines) {
                 if(line === '') continue;
 
-                const fields = line.trim().split(/\s+/);
+                // Tab separated: the command may contain spaces
+                const fields = line.trim().split('\t');
 
                 if(fields.length < 3) continue;
 
@@ -1026,7 +1051,7 @@ export default class NetworkMonitor extends Monitor {
                 if(Number.isNaN(downloadKB)) continue;
                 const download = Math.floor(downloadKB * 1024);
 
-                if(download === 0 && download === 0) continue;
+                if(upload === 0 && download === 0) continue;
 
                 const process = {
                     pid,

@@ -147,10 +147,6 @@ export default class ProcessorMonitor extends Monitor {
         this.updateLoadAvgTask?.cancel();
     }
 
-    override start() {
-        super.start();
-    }
-
     override stop() {
         super.stop();
         this.reset();
@@ -428,7 +424,10 @@ export default class ProcessorMonitor extends Monitor {
                     lastKey = null;
                 } else if(line.includes(':')) {
                     // Key-value pair
-                    const [key, value] = line.split(':').map(s => s.trim());
+                    // The value may contain colons too
+                    const separator = line.indexOf(':');
+                    const key = line.slice(0, separator).trim();
+                    const value = line.slice(separator + 1).trim();
                     if(key === 'Flags') {
                         currentCategory[key] = value.split(' ');
                     } else {
@@ -464,7 +463,7 @@ export default class ProcessorMonitor extends Monitor {
                 const path = await Utils.getLscpuPathAsync();
                 if(path !== false) {
                     //TODO: switch to lscpu --json!?
-                    const output = await Utils.runAsyncCommand(`${path}lscpu`);
+                    const output = await Utils.runAsyncCommand(`env LC_ALL=C ${path}lscpu`);
                     this.cpuInfo = this.parseCpuInfoFromLscpu(output);
                 }
             } catch(e) {
@@ -587,6 +586,9 @@ export default class ProcessorMonitor extends Monitor {
         const userDelta = totalUser - this.previousCpuUsage.user;
         const systemDelta = totalSystem - this.previousCpuUsage.system;
         const totalDelta = total - this.previousCpuUsage.total;
+
+        // Read again before the counters moved: there's nothing to compute
+        if(totalDelta <= 0) return false;
 
         const rawUserDelta = user - this.previousCpuUsage.raw.user;
         const rawNiceDelta = nice - this.previousCpuUsage.raw.nice;
@@ -714,7 +716,7 @@ export default class ProcessorMonitor extends Monitor {
         }
 
         this.pushUsageHistory('cpuCoresUsage', cpuCoresUsage);
-        return false;
+        return true;
     }
 
     async updateCpuCoresUsageGTop(): Promise<boolean> {
@@ -808,6 +810,7 @@ export default class ProcessorMonitor extends Monitor {
         const userDelta = totalUser - this.previousCpuCoresUsage[i].user;
         const systemDelta = totalSystem - this.previousCpuCoresUsage[i].system;
         const totalDelta = total - this.previousCpuCoresUsage[i].total;
+        if(totalDelta <= 0) return null;
 
         this.previousCpuCoresUsage[i].idle = totalIdle;
         this.previousCpuCoresUsage[i].user = totalUser;
@@ -848,12 +851,7 @@ export default class ProcessorMonitor extends Monitor {
                 const readFiles = paths.map(path => {
                     return Utils.readFileAsync(path)
                         .then(fileContent => {
-                            if(fileContent) {
-                                if(Utils.isIntOrIntString(fileContent)) return Number.NaN;
-                                else return parseInt(fileContent, 10) / 1000;
-                            } else {
-                                return Number.NaN;
-                            }
+                            return parseInt(fileContent, 10) / 1000;
                         })
                         .catch(() => {
                             return Number.NaN;
@@ -889,11 +887,9 @@ export default class ProcessorMonitor extends Monitor {
         const procStatValue = await procStat.getValue();
         if(procStatValue.length < 1) return false;
 
-        const seenPids: number[] = [];
+        // From user to steal, like GTop: guest times are already part of the user time
         const cpuLine = procStatValue[0].split(' ').filter(n => n.trim() !== '');
-        const totalCpuTime = cpuLine
-            .slice(1, -1)
-            .reduce((acc, time) => acc + parseInt(time, 10), 0);
+        const totalCpuTime = cpuLine.slice(1, 9).reduce((acc, time) => acc + parseInt(time, 10), 0);
 
         const files = await Utils.readDirAsync('/proc');
         const pids = files.filter(file => /^\d+$/.test(file));
@@ -901,9 +897,11 @@ export default class ProcessorMonitor extends Monitor {
         const cpuTimesPromises = pids.map(async pid => {
             try {
                 const stat = await Utils.readFileAsync('/proc/' + pid + '/stat');
-                const statParts = stat.split(' ');
-                const utime = parseInt(statParts[13], 10);
-                const stime = parseInt(statParts[14], 10);
+                // The name, in parentheses, may contain spaces: utime and stime are the
+                // 12th and 13th fields after it
+                const statParts = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+                const utime = parseInt(statParts[11], 10);
+                const stime = parseInt(statParts[12], 10);
 
                 const nPid = parseInt(pid, 10);
                 if(nPid) return { nPid, cpuTime: { processTime: utime + stime, totalCpuTime } };
@@ -914,59 +912,46 @@ export default class ProcessorMonitor extends Monitor {
         });
 
         const cpuTimesResults = await Promise.all(cpuTimesPromises);
-        const cpuTimes = new Map();
+        const seenPids: number[] = [];
+        const usages: { pid: number; cpu: number }[] = [];
 
         for(const result of cpuTimesResults) {
-            if(result) cpuTimes.set(result.nPid, result.cpuTime);
-        }
-
-        const processInfoPromises = Array.from(cpuTimes).map(async ([pid, cpuTime]) => {
+            if(!result) continue;
+            const { nPid: pid, cpuTime } = result;
             seenPids.push(pid);
 
             const previous = this.previousPidsCpuTime.get(pid);
             this.previousPidsCpuTime.set(pid, cpuTime);
+            if(!previous) continue;
 
-            if(!previous) return null;
+            const totalCpuTimeDiff = totalCpuTime - previous.totalCpuTime;
+            if(totalCpuTimeDiff <= 0) continue;
 
-            const { processTime: previousProcessTime, totalCpuTime: previousTotalCpuTime } =
-                previous;
+            const cpuTimeDiff = cpuTime.processTime - previous.processTime;
+            usages.push({ pid, cpu: (cpuTimeDiff / totalCpuTimeDiff) * 100.0 });
+        }
 
-            const totalCpuTimeDiff = totalCpuTime - previousTotalCpuTime;
-            const cpuTimeDiff = cpuTime.processTime - previousProcessTime;
-            const cpuUsagePercent = (cpuTimeDiff / totalCpuTimeDiff) * 100.0;
+        usages.sort((a, b) => b.cpu - a.cpu);
+        usages.splice(ProcessorMonitor.TOP_PROCESSES_LIMIT);
 
-            try {
-                let fileContent = await Utils.readFileAsync(`/proc/${pid}/cmdline`);
-                let process;
-                if(fileContent === '') {
-                    fileContent = await Utils.readFileAsync(`/proc/${pid}/comm`);
-                    process = {
-                        pid: pid,
-                        exec: Utils.extractCommandName(fileContent),
-                        cmd: fileContent,
-                        notSeen: 0,
-                    };
-                } else {
-                    process = {
-                        pid: pid,
-                        exec: Utils.extractCommandName(fileContent),
-                        cmd: fileContent,
-                        notSeen: 0,
-                    };
+        // Only the listed processes need a name
+        const processes = await Promise.all(
+            usages.map(async ({ pid, cpu }) => {
+                let process = this.topProcessesCache.getProcess(pid);
+                if(!process) {
+                    const cmd = await Utils.readProcessCommandAsync(pid);
+                    if(!cmd) return null;
+                    process = { pid, exec: Utils.extractCommandName(cmd), cmd, notSeen: 0 };
+                    this.topProcessesCache.setProcess(process);
                 }
-                return { process, cpu: cpuUsagePercent };
-            } catch(_e) {
-                return null;
-            }
-        });
+                return { process, cpu };
+            })
+        );
+        const topProcesses = processes.filter(process => process !== null);
 
-        const processes = await Promise.all(processInfoPromises);
-        const topProcesses: any[] = processes.filter(proc => proc !== null);
-        topProcesses.sort((a, b) => b.cpu - a.cpu);
-        topProcesses.splice(ProcessorMonitor.TOP_PROCESSES_LIMIT);
-
+        const seen = new Set(seenPids);
         for(const pid of this.previousPidsCpuTime.keys()) {
-            if(!seenPids.includes(pid)) this.previousPidsCpuTime.delete(pid);
+            if(!seen.has(pid)) this.previousPidsCpuTime.delete(pid);
         }
 
         this.topProcessesCache.updateNotSeen(seenPids);
@@ -1016,7 +1001,6 @@ export default class ProcessorMonitor extends Monitor {
                 }
 
                 if(!cmd) {
-                    //Utils.log('cmd is null for pid: ' + pid);
                     continue;
                 }
 
@@ -1042,6 +1026,8 @@ export default class ProcessorMonitor extends Monitor {
                 previous;
 
             const totalCpuTimeDiff = totalCpuTime - previousTotalCpuTime;
+            if(totalCpuTimeDiff <= 0) continue;
+
             const cpuTimeDiff = cpuTime.processTime - previousProcessTime;
             const cpuUsagePercent = (cpuTimeDiff / totalCpuTimeDiff) * 100.0;
 
@@ -1051,8 +1037,9 @@ export default class ProcessorMonitor extends Monitor {
         topProcesses.sort((a, b) => b.cpu - a.cpu);
         topProcesses.splice(ProcessorMonitor.TOP_PROCESSES_LIMIT);
 
+        const seen = new Set(seenPids);
         for(const pid of this.previousPidsCpuTime.keys()) {
-            if(!seenPids.includes(pid)) this.previousPidsCpuTime.delete(pid);
+            if(!seen.has(pid)) this.previousPidsCpuTime.delete(pid);
         }
 
         this.topProcessesCache.updateNotSeen(seenPids);
@@ -1080,14 +1067,12 @@ export default class ProcessorMonitor extends Monitor {
 
     async updateLoadAvgProc(procLoadAvg: PromiseValueHolderStore<string>): Promise<boolean> {
         const procLoadAvgValue = await procLoadAvg.getValue();
-        if(procLoadAvgValue.length < 4) return false;
+        if(procLoadAvgValue.length < 3) return false;
 
         this.setUsageValue('loadAverage', {
             load1m: parseFloat(procLoadAvgValue[0]),
             load5m: parseFloat(procLoadAvgValue[1]),
             load15m: parseFloat(procLoadAvgValue[2]),
-            threadsActive: parseInt(procLoadAvgValue[3].split('/')[0], 10),
-            threadsTotal: parseInt(procLoadAvgValue[3].split('/')[1], 10),
         });
         return true;
     }

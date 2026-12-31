@@ -2,6 +2,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
 import CancellableTaskManager from './cancellableTaskManager.js';
+import CommandHelper from './commandHelper.js';
 
 export class CommandSubprocess {
     private subprocess: Gio.Subprocess | null = null;
@@ -48,8 +49,8 @@ export class CommandSubprocess {
         this.stderrStream = this.subprocess.get_stderr_pipe();
 
         try {
-            const stdoutPromise = CommandSubprocess.readAll(this.stdoutStream, cancellable);
-            const stderrPromise = CommandSubprocess.readAll(this.stderrStream, cancellable);
+            const stdoutPromise = CommandHelper.readAll(this.stdoutStream, cancellable);
+            const stderrPromise = CommandHelper.readAll(this.stderrStream, cancellable);
 
             const waitPromise = new Promise<number>((resolve, reject) => {
                 this.subprocess!.wait_async(cancellable, (_source, res) => {
@@ -91,56 +92,6 @@ export class CommandSubprocess {
         } finally {
             this.destroy();
         }
-    }
-
-    private static async readAll(
-        stream: Gio.InputStream | null,
-        cancellable: Gio.Cancellable | null
-    ): Promise<string> {
-        if(!stream) return '';
-
-        const chunks: Uint8Array[] = [];
-        let totalLength = 0;
-        const bufferSize = 8192;
-
-        let bytes: GLib.Bytes | null = null;
-
-        do {
-            // eslint-disable-next-line no-await-in-loop
-            bytes = await new Promise<GLib.Bytes | null>((resolve, reject) => {
-                stream.read_bytes_async(
-                    bufferSize,
-                    GLib.PRIORITY_LOW,
-                    cancellable,
-                    (_stream, asyncResult) => {
-                        try {
-                            const result = stream.read_bytes_finish(asyncResult);
-                            resolve(result);
-                        } catch(e) {
-                            reject(e);
-                        }
-                    }
-                );
-            });
-
-            if(bytes && bytes.get_size() > 0) {
-                const chunk = bytes.toArray();
-                chunks.push(chunk);
-                totalLength += chunk.length;
-            }
-        } while(bytes && bytes.get_size() > 0);
-
-        if(totalLength === 0) return '';
-
-        const fullBuffer = new Uint8Array(totalLength);
-        let offset = 0;
-        for(const chunk of chunks) {
-            fullBuffer.set(chunk, offset);
-            offset += chunk.length;
-        }
-
-        const decoder = new TextDecoder('utf-8');
-        return decoder.decode(fullBuffer);
     }
 
     private destroy() {

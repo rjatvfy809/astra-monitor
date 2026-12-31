@@ -29,8 +29,9 @@ export default class TopProcessesCache {
     }
 
     updateNotSeen(pidList: number[]) {
+        const seen = new Set(pidList);
         for(const [pid, process] of this.processesCache) {
-            if(!pidList.includes(pid)) {
+            if(!seen.has(pid)) {
                 process.notSeen++;
 
                 // Remove process from cache if it hasn't been seen in a 5 minutes

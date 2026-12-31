@@ -51,12 +51,10 @@ export default GObject.registerClass(
                 layoutManager: new Clutter.GridLayout({ orientation: params.orientation }),
             };
             if(params.style) data.style = params.style;
-            if(params.xExpand) data.xExpand = params.xExpand;
-            else data.xExpand = true;
-            if(params.yExpand) data.yExpand = params.yExpand;
-            else data.yExpand = true;
-            if(params.xAlign) data.xAlign = params.xAlign;
-            if(params.yAlign) data.yAlign = params.yAlign;
+            data.xExpand = params.xExpand ?? true;
+            data.yExpand = params.yExpand ?? true;
+            if(params.xAlign !== undefined) data.xAlign = params.xAlign;
+            if(params.yAlign !== undefined) data.yAlign = params.yAlign;
             super(data);
 
             // @ts-expect-error Clutter.GridLayout not updated in gjs

@@ -26,7 +26,6 @@ import MenuBase from '../menu.js';
 import Utils from '../utils/utils.js';
 import AnimationUtils from '../utils/animationUtils.js';
 
-import Config from '../config.js';
 import GpuMenuComponent from './gpuMenuComponent.js';
 
 export default class GpuMenu extends MenuBase {
@@ -45,36 +44,28 @@ export default class GpuMenu extends MenuBase {
         this.addToMenu(this.gpuSection.container, 2);
 
         this.addUtilityButtons('gpu');
-
-        Utils.gpuMonitor.listen(this, 'gpuUpdate', this.update.bind(this, 'gpuUpdate', false));
     }
 
     async onOpen() {
         this.gpuSection?.onOpen();
+        Utils.gpuMonitor.listen(this, 'gpuUpdate', this.update.bind(this, 'gpuUpdate', false));
     }
 
     onClose() {
         super.onClose();
+        Utils.gpuMonitor.unlisten(this, 'gpuUpdate');
         this.gpuSection?.onClose();
     }
 
     update(code: string, forced: boolean = false, ...args: any[]) {
         if(!this.needsUpdate(code, forced)) return;
 
-        if(code === 'gpuUpdate') {
-            const show = Config.get_boolean('gpu-header-show');
-            if(!show) return;
-
-            this.gpuSection?.update(args[0]);
-        }
+        if(code === 'gpuUpdate') this.gpuSection?.update(args[0]);
     }
 
     override destroy() {
         this.close(AnimationUtils.getMenuParams(false));
         this.onClose();
-
-        Config.clear(this);
-        Utils.gpuMonitor.unlisten(this);
 
         this.gpuSection?.destroy();
         this.gpuSection = undefined as any;

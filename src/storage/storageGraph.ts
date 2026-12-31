@@ -23,8 +23,6 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import Cairo from 'gi://cairo';
 
-import { gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
-
 import GraphBase, { CairoContext, GraphProps } from '../graph.js';
 import Config from '../config.js';
 import Utils, { Color } from '../utils/utils.js';
@@ -41,8 +39,6 @@ export default GObject.registerClass(
 
         private maxReadSpeedLabel?: St.Label;
         private maxWriteSpeedLabel?: St.Label;
-        private thenLabel?: St.Label;
-        private nowLabel?: St.Label;
 
         constructor(params: StorageGraphProps) {
             super(params);
@@ -124,41 +120,38 @@ export default GObject.registerClass(
             const label = new St.Label({ text: '', yAlign: Clutter.ActorAlign.END });
             this.historyGrid.attach(label, 2, 2, 1, 1);
 
-            const seconds = Utils.memoryMonitor.historyLength * Config.get_double('memory-update');
-            const limitInMins = seconds / 60;
-            const startLabel = (ngettext('%d min ago', '%d mins ago', limitInMins) as any).format(
-                limitInMins
-            );
-            this.thenLabel = new St.Label({ text: startLabel });
-            this.historyGrid.attach(this.thenLabel, 0, 3, 1, 1);
-            this.nowLabel = new St.Label({ text: _('now') });
-            this.historyGrid.attach(this.nowLabel, 1, 3, 1, 1);
+            this.addTimeLabels(Utils.storageMonitor.historyLength, 'storage-update');
 
             Config.connect(this, 'changed::storage-io-unit', () => {
                 if(!this.history) return;
 
                 const slicedHistory = this.history.slice(0, this.historyLimit);
 
-                const reads = Utils.movingAverage(
-                    slicedHistory.map(storageIO => storageIO.bytesReadPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxRead = Math.max(
-                    reads.reduce((max, n) => Math.max(max, n), 0),
-                    1000 * 1000
-                );
-
-                const writes = Utils.movingAverage(
-                    slicedHistory.map(storageIO => storageIO.bytesWrittenPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxWrite = Math.max(
-                    writes.reduce((max, n) => Math.max(max, n), 0),
-                    1000 * 1000
-                );
-
+                const [maxRead, maxWrite] = this.getMaxSpeeds(slicedHistory);
                 this.refreshMaxSpeed(maxRead, maxWrite);
             });
+        }
+
+        private getMaxSpeeds(slicedHistory: StorageIO[]): [number, number] {
+            const reads = Utils.movingAverage(
+                slicedHistory.map(storageIO => storageIO.bytesReadPerSec),
+                this.mini ? 2 : 4
+            );
+            const maxRead = Math.max(
+                reads.reduce((max, n) => Math.max(max, n), 0),
+                1000 * 1000
+            );
+
+            const writes = Utils.movingAverage(
+                slicedHistory.map(storageIO => storageIO.bytesWrittenPerSec),
+                this.mini ? 2 : 4
+            );
+            const maxWrite = Math.max(
+                writes.reduce((max, n) => Math.max(max, n), 0),
+                1000 * 1000
+            );
+
+            return [maxRead, maxWrite];
         }
 
         refreshMaxSpeed(maxRead: number, maxWrite: number) {
@@ -192,24 +185,7 @@ export default GObject.registerClass(
                 const slicedHistory = this.history.slice(0, this.historyLimit);
                 const baseX = (this.historyLimit - slicedHistory.length) * pointSpacing;
 
-                const reads = Utils.movingAverage(
-                    slicedHistory.map(storageIO => storageIO.bytesReadPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxRead = Math.max(
-                    reads.reduce((max, n) => Math.max(max, n), 0),
-                    1000 * 1000
-                );
-
-                const writes = Utils.movingAverage(
-                    slicedHistory.map(storageIO => storageIO.bytesWrittenPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxWrite = Math.max(
-                    writes.reduce((max, n) => Math.max(max, n), 0),
-                    1000 * 1000
-                );
-
+                const [maxRead, maxWrite] = this.getMaxSpeeds(slicedHistory);
                 this.refreshMaxSpeed(maxRead, maxWrite);
 
                 ctx.setSourceRGBA(

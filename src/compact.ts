@@ -38,8 +38,7 @@ export default GObject.registerClass(
         protected panel = 'right';
         protected activation = 'both';
         protected compacted = false;
-        protected hovering = false;
-        protected compactCallback?: (extended: boolean) => void;
+        protected compactCallback?: (compacted: boolean) => void;
 
         constructor() {
             super('Compact Header');
@@ -55,10 +54,8 @@ export default GObject.registerClass(
             Signal.connect(this, 'leave-event', this.end_hover.bind(this));
 
             Config.connect(this, 'changed::compact-mode-activation', () => {
-                this.compacted = Config.get_boolean('compact-mode');
-                if(Config.get_boolean('compact-mode-start-expanded')) this.compacted = false;
-
                 this.activation = Config.get_string('compact-mode-activation') ?? 'both';
+                this.refresh();
             });
 
             Config.connect(this, 'changed::panel-box', () => {
@@ -110,7 +107,6 @@ export default GObject.registerClass(
             if(this.activation === 'click') return;
             if(this.panel === 'center') return;
 
-            this.hovering = true;
             Utils.lowPriorityTask(() => {
                 this.compactCallback?.(false);
             }, GLib.PRIORITY_DEFAULT_IDLE);
@@ -120,7 +116,6 @@ export default GObject.registerClass(
             if(this.activation === 'click') return;
             if(this.panel === 'center') return;
 
-            this.hovering = false;
             if(this.compacted) {
                 Utils.lowPriorityTask(() => {
                     this.compactCallback?.(this.compacted);
@@ -160,7 +155,7 @@ export default GObject.registerClass(
                 if(compactIcon) {
                     this.icon.iconName = compactIcon;
                 }
-            } else if(!this.compacted) {
+            } else {
                 const expandedIcon = Config.get_string('compact-mode-expanded-icon-custom');
                 if(expandedIcon) {
                     this.icon.iconName = expandedIcon;
@@ -170,7 +165,7 @@ export default GObject.registerClass(
 
         update() {}
 
-        compact(callback: (extended: boolean) => void) {
+        compact(callback: (compacted: boolean) => void) {
             this.compactCallback = callback;
 
             Utils.lowPriorityTask(() => {
