@@ -928,7 +928,6 @@ export default class ProcessorMenu extends MenuBase {
                 /* empty */
             }
         });
-
     }
 
     private openGpuSection() {

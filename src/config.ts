@@ -487,8 +487,7 @@ export default class Config {
 
                         const schema = settingsSchema.get_key(key);
                         const type = schema.get_value_type();
-                        if(type.equal(new GLib.VariantType('s')))
-                            Config.set(key, value, 'string');
+                        if(type.equal(new GLib.VariantType('s'))) Config.set(key, value, 'string');
                         else if(type.equal(new GLib.VariantType('b')))
                             Config.set(key, value, 'boolean');
                         else if(type.equal(new GLib.VariantType('i')))

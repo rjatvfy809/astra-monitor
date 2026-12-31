@@ -90,14 +90,7 @@ type TopProcessesPopup = MenuBase & {
 };
 
 type RouteKey =
-    | 'metric'
-    | 'device'
-    | 'gateway'
-    | 'type'
-    | 'destination'
-    | 'protocol'
-    | 'scope'
-    | 'flags';
+    'metric' | 'device' | 'gateway' | 'type' | 'destination' | 'protocol' | 'scope' | 'flags';
 
 type RoutesPopup = MenuBase & {
     routes: { title: St.Label; rows: Record<RouteKey, Row> }[];
@@ -976,17 +969,10 @@ export default class NetworkMenu extends MenuBase {
             }
             if(!addressesPopup) continue;
 
-
-
             //Update device info
             if(!deviceData) continue;
             try {
-                this.updateInterfaceDevice(
-                    device,
-                    infoPopup,
-                    addressesPopup,
-                    deviceData
-                );
+                this.updateInterfaceDevice(device, infoPopup, addressesPopup, deviceData);
             } catch(e: any) {
                 Utils.error('Error updating network interface device', e);
             }
@@ -1071,8 +1057,7 @@ export default class NetworkMenu extends MenuBase {
             ipButton.style = this.selectionStyle;
 
             const popup = this.devicesAddressesPopup.get(id);
-            if(popup?.addresses[0].title.visible)
-                popup.open(AnimationUtils.getMenuParams(true));
+            if(popup?.addresses[0].title.visible) popup.open(AnimationUtils.getMenuParams(true));
         });
 
         ipButton.connect('leave-event', () => {
