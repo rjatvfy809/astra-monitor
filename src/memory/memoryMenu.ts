@@ -28,30 +28,15 @@ import Grid from '../grid.js';
 import Utils from '../utils/utils.js';
 import AnimationUtils from '../utils/animationUtils.js';
 import MemoryGraph from './memoryGraph.js';
-import MemoryMonitor from './memoryMonitor.js';
+import MemoryMonitor, { MemoryUsage, SwapUsage } from './memoryMonitor.js';
 import MemoryBars from './memoryBars.js';
 import SwapBars from './swapBars.js';
 import Config from '../config.js';
 
+type QuantityLabels = { quantity: St.Label; percentage: St.Label };
+
 type MemoryUsagePopup = MenuBase & {
-    totalQtyLabel?: St.Label;
-    totalPercLabel?: St.Label;
-    allocatedQtyLabel?: St.Label;
-    allocatedPercLabel?: St.Label;
-    usedQtyLabel?: St.Label;
-    usedPercLabel?: St.Label;
-    freeQtyLabel?: St.Label;
-    freePercLabel?: St.Label;
-    availableLabel?: St.Label;
-    availablePercLabel?: St.Label;
-    allocatableLabel?: St.Label;
-    allocatablePercLabel?: St.Label;
-    activeQtyLabel?: St.Label;
-    activePercLabel?: St.Label;
-    buffersQtyLabel?: St.Label;
-    buffersPercLabel?: St.Label;
-    cachedQtyLabel?: St.Label;
-    cachedPercLabel?: St.Label;
+    rows?: Map<keyof MemoryUsage, QuantityLabels>;
 };
 
 type TopProcess = {
@@ -73,26 +58,13 @@ type TopProcessesPopup = MenuBase & {
 };
 
 type MemorySwapPopup = MenuBase & {
-    totalQtyLabel?: St.Label;
-    totalPercLabel?: St.Label;
-    usedQtyLabel?: St.Label;
-    usedPercLabel?: St.Label;
-    freeQtyLabel?: St.Label;
-    freePercLabel?: St.Label;
-    cachedQtyLabel?: St.Label;
-    cachedPercLabel?: St.Label;
-    zswapQtyLabel?: St.Label;
-    zswapPercLabel?: St.Label;
-    zswappedQtyLabel?: St.Label;
-    zswappedPercLabel?: St.Label;
+    rows?: Map<keyof SwapUsage, QuantityLabels>;
     devicesTitle?: St.Label;
     devicesGrid?: InstanceType<typeof Grid>;
     devices?: string;
 };
 
 export default class MemoryMenu extends MenuBase {
-    /*private memorySectionLabel!: St.Label;*/
-
     private memoryTotalQty!: St.Label;
     private memoryAllocatedQty!: St.Label;
     private memoryUsedQty!: St.Label;
@@ -115,7 +87,7 @@ export default class MemoryMenu extends MenuBase {
     constructor(sourceActor: St.Widget, arrowAlignment: number, arrowSide: St.Side) {
         super(sourceActor, arrowAlignment, { name: 'Memory Menu', arrowSide });
 
-        /*this.memorySectionLabel = */ this.addMenuSection(_('Memory'));
+        this.addMenuSection(_('Memory'));
         this.addUsage();
         this.addTopProcesses();
         this.addSwap();
@@ -250,161 +222,49 @@ export default class MemoryMenu extends MenuBase {
         this.memoryUsagePopup = new MenuBase(sourceActor, 0.05, { numCols: 3 });
         this.memoryUsagePopup.addMenuSection(_('Memory Usage Raw Info'));
 
-        //Total Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Total'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
+        this.memoryUsagePopup.rows = this.addQuantityRows<keyof MemoryUsage>(
+            this.memoryUsagePopup,
+            [
+                ['total', _('Total')],
+                ['allocated', _('Allocated')],
+                ['used', _('Used')],
+                ['free', _('Free')],
+                ['available', _('Available')],
+                ['allocatable', _('Allocatable')],
+                ['active', _('Active')],
+                ['buffers', _('Buffers')],
+                ['cached', _('Cached')],
+            ]
         );
+    }
 
-        const totalQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(totalQtyLabel);
-        this.memoryUsagePopup.totalQtyLabel = totalQtyLabel;
+    private addQuantityRows<K extends string>(
+        popup: MenuBase,
+        rows: [K, string][]
+    ): Map<K, QuantityLabels> {
+        const labels = new Map<K, QuantityLabels>();
+        for(const [key, text] of rows) {
+            popup.addToMenu(new St.Label({ text, styleClass: 'astra-monitor-menu-sub-key' }));
 
-        const totalPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(totalPercLabel);
-        this.memoryUsagePopup.totalPercLabel = totalPercLabel;
+            const quantity = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
+            popup.addToMenu(quantity);
+            const percentage = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
+            popup.addToMenu(percentage);
 
-        //Allocated Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Allocated'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
+            labels.set(key, { quantity, percentage });
+        }
+        return labels;
+    }
 
-        const allocatedQtyLabel = new St.Label({
-            text: '',
-            style: 'width:4.5em;text-align:right;',
-        });
-        this.memoryUsagePopup.addToMenu(allocatedQtyLabel);
-        this.memoryUsagePopup.allocatedQtyLabel = allocatedQtyLabel;
-
-        const allocatedPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(allocatedPercLabel);
-        this.memoryUsagePopup.allocatedPercLabel = allocatedPercLabel;
-
-        //Used Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Used'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const usedQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(usedQtyLabel);
-        this.memoryUsagePopup.usedQtyLabel = usedQtyLabel;
-
-        const usedPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(usedPercLabel);
-        this.memoryUsagePopup.usedPercLabel = usedPercLabel;
-
-        //Free Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Free'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const freeQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(freeQtyLabel);
-        this.memoryUsagePopup.freeQtyLabel = freeQtyLabel;
-
-        const freePercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(freePercLabel);
-        this.memoryUsagePopup.freePercLabel = freePercLabel;
-
-        //Available Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Available'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const availableQtyLabel = new St.Label({
-            text: '',
-            style: 'width:4.5em;text-align:right;',
-        });
-        this.memoryUsagePopup.addToMenu(availableQtyLabel);
-        this.memoryUsagePopup.availableLabel = availableQtyLabel;
-
-        const availablePercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(availablePercLabel);
-        this.memoryUsagePopup.availablePercLabel = availablePercLabel;
-
-        //Allocatable Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Allocatable'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const allocatableQtyLabel = new St.Label({
-            text: '',
-            style: 'width:4.5em;text-align:right;',
-        });
-        this.memoryUsagePopup.addToMenu(allocatableQtyLabel);
-        this.memoryUsagePopup.allocatableLabel = allocatableQtyLabel;
-
-        const allocatablePercLabel = new St.Label({
-            text: '',
-            style: 'width:4em;text-align:right;',
-        });
-        this.memoryUsagePopup.addToMenu(allocatablePercLabel);
-        this.memoryUsagePopup.allocatablePercLabel = allocatablePercLabel;
-
-        //Active Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Active'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const activeQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(activeQtyLabel);
-        this.memoryUsagePopup.activeQtyLabel = activeQtyLabel;
-
-        const activePercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(activePercLabel);
-        this.memoryUsagePopup.activePercLabel = activePercLabel;
-
-        //Buffers Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Buffers'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const buffersQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(buffersQtyLabel);
-        this.memoryUsagePopup.buffersQtyLabel = buffersQtyLabel;
-
-        const buffersPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(buffersPercLabel);
-        this.memoryUsagePopup.buffersPercLabel = buffersPercLabel;
-
-        //Cached Memory
-        this.memoryUsagePopup.addToMenu(
-            new St.Label({
-                text: _('Cached'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const cachedQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(cachedQtyLabel);
-        this.memoryUsagePopup.cachedQtyLabel = cachedQtyLabel;
-
-        const cachedPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memoryUsagePopup.addToMenu(cachedPercLabel);
-        this.memoryUsagePopup.cachedPercLabel = cachedPercLabel;
+    private setQuantity(labels: QuantityLabels, value: number | undefined, total: number) {
+        if(value === undefined || isNaN(value)) {
+            labels.quantity.text = '-';
+            labels.percentage.text = '';
+            return;
+        }
+        const unit = Config.get_string('memory-unit');
+        labels.quantity.text = Utils.formatBytes(value, unit as any, 3);
+        labels.percentage.text = ((value / total) * 100).toFixed(1) + '%';
     }
 
     addTopProcesses() {
@@ -593,101 +453,14 @@ export default class MemoryMenu extends MenuBase {
         this.memorySwapPopup = new MenuBase(sourceActor, 0.05, { numCols: 3 });
         this.memorySwapPopup.addMenuSection(_('Swap Info'));
 
-        //Total Swap
-        this.memorySwapPopup.addToMenu(
-            new St.Label({
-                text: _('Total'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const totalQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(totalQtyLabel);
-        this.memorySwapPopup.totalQtyLabel = totalQtyLabel;
-
-        const totalPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(totalPercLabel);
-        this.memorySwapPopup.totalPercLabel = totalPercLabel;
-
-        //Used Swap
-        this.memorySwapPopup.addToMenu(
-            new St.Label({
-                text: _('Used'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const usedQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(usedQtyLabel);
-        this.memorySwapPopup.usedQtyLabel = usedQtyLabel;
-
-        const usedPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(usedPercLabel);
-        this.memorySwapPopup.usedPercLabel = usedPercLabel;
-
-        //Free Swap
-        this.memorySwapPopup.addToMenu(
-            new St.Label({
-                text: _('Free'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const freeQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(freeQtyLabel);
-        this.memorySwapPopup.freeQtyLabel = freeQtyLabel;
-
-        const freePercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(freePercLabel);
-        this.memorySwapPopup.freePercLabel = freePercLabel;
-
-        //Cached Swap
-        this.memorySwapPopup.addToMenu(
-            new St.Label({
-                text: _('Cached'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const cachedQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(cachedQtyLabel);
-        this.memorySwapPopup.cachedQtyLabel = cachedQtyLabel;
-
-        const cachedPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(cachedPercLabel);
-        this.memorySwapPopup.cachedPercLabel = cachedPercLabel;
-
-        //Zswap Swap
-        this.memorySwapPopup.addToMenu(
-            new St.Label({
-                text: _('Zswap'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const zswapQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(zswapQtyLabel);
-        this.memorySwapPopup.zswapQtyLabel = zswapQtyLabel;
-
-        const zswapPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(zswapPercLabel);
-        this.memorySwapPopup.zswapPercLabel = zswapPercLabel;
-
-        //Zswapped Swap
-        this.memorySwapPopup.addToMenu(
-            new St.Label({
-                text: _('Zswapped'),
-                styleClass: 'astra-monitor-menu-sub-key',
-            })
-        );
-
-        const zswappedQtyLabel = new St.Label({ text: '', style: 'width:4.5em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(zswappedQtyLabel);
-        this.memorySwapPopup.zswappedQtyLabel = zswappedQtyLabel;
-
-        const zswappedPercLabel = new St.Label({ text: '', style: 'width:4em;text-align:right;' });
-        this.memorySwapPopup.addToMenu(zswappedPercLabel);
-        this.memorySwapPopup.zswappedPercLabel = zswappedPercLabel;
+        this.memorySwapPopup.rows = this.addQuantityRows<keyof SwapUsage>(this.memorySwapPopup, [
+            ['total', _('Total')],
+            ['used', _('Used')],
+            ['free', _('Free')],
+            ['cached', _('Cached')],
+            ['zswap', _('Zswap')],
+            ['zswapped', _('Zswapped')],
+        ]);
 
         //Swap Devices
         const devicesTitle = this.memorySwapPopup.addMenuSection(_('Swap Devices'));
@@ -733,7 +506,7 @@ export default class MemoryMenu extends MenuBase {
             Utils.memoryMonitor,
             'topProcesses',
             'topProcesses',
-            this.clear.bind(this, 'topProcesses')
+            this.clearTopProcesses.bind(this)
         );
         Utils.memoryMonitor.listen(
             this,
@@ -748,7 +521,7 @@ export default class MemoryMenu extends MenuBase {
             Utils.memoryMonitor,
             'swapUsage',
             'swapUsage',
-            this.clear.bind(this, 'swapUsage')
+            this.clearSwapUsage.bind(this)
         );
         Utils.memoryMonitor.listen(this, 'swapUsage', this.update.bind(this, 'swapUsage', false));
         this.scheduleOpenUpdate('swapUsage', Utils.memoryMonitor, () => {
@@ -777,40 +550,87 @@ export default class MemoryMenu extends MenuBase {
         }
     }
 
-    clear(code: string = 'all') {
-        //Clear elements before updating them (in case of a lagging update)
-
-        if(code === 'all' || code === 'memoryUsage') {
-            this.memoryTotalQty.text = '';
-            this.memoryUsedQty.text = '';
-            this.memoryAllocatedQty.text = '';
-            this.memoryFreeQty.text = '';
+    /** Clear elements before updating them (in case of a lagging update) */
+    private clearTopProcesses() {
+        for(const process of this.topProcesses) {
+            this.setLoading(process.label, true);
+            process.label.text = '';
+            process.usage.text = '';
+            process.percentage.text = '';
         }
 
-        if(code === 'all' || code === 'topProcesses') {
-            for(let i = 0; i < this.topProcesses.length; i++) {
-                this.setLoading(this.topProcesses[i].label, true);
-                this.topProcesses[i].label.text = '';
-                this.topProcesses[i].usage.text = '';
-                this.topProcesses[i].percentage.text = '';
-            }
-
-            for(let i = 0; i < MemoryMonitor.TOP_PROCESSES_LIMIT; i++) {
-                const popup = this.topProcessesPopup?.processes?.get(i);
-                if(!popup) continue;
-                popup.label.text = '';
-                popup.percentage.text = '';
-                popup.description.text = '';
-            }
+        for(const popup of this.topProcessesPopup?.processes?.values() ?? []) {
+            popup.label.text = '';
+            popup.usage.text = '';
+            popup.percentage.text = '';
+            popup.description.text = '';
         }
+    }
 
-        if(code === 'all' || code === 'swapUsage') {
-            this.memorySwapPopup.usedQtyLabel!.text = '';
-            this.memorySwapPopup.usedPercLabel!.text = '';
-            this.memorySwapPopup.freeQtyLabel!.text = '';
-            this.memorySwapPopup.freePercLabel!.text = '';
-            this.memorySwapPopup.cachedQtyLabel!.text = '';
-            this.memorySwapPopup.cachedPercLabel!.text = '';
+    private clearSwapUsage() {
+        this.swapBar.setUsage(null);
+        this.swapPercLabel.text = '';
+        this.swapTotalQty.text = '-';
+        this.swapUsedQty.text = '-';
+
+        for(const labels of this.memorySwapPopup?.rows?.values() ?? []) {
+            labels.quantity.text = '-';
+            labels.percentage.text = '';
+        }
+        this.updateSwapDevices([]);
+    }
+
+    private updateSwapDevices(devices: SwapUsage['devices']) {
+        const popup = this.memorySwapPopup;
+        const grid = popup?.devicesGrid;
+        if(!grid) return;
+
+        const visible = !!devices && devices.length > 0;
+        popup.devicesTitle!.visible = visible;
+        grid.visible = visible;
+
+        const unit = Config.get_string('memory-unit');
+        const hash = visible ? unit + JSON.stringify(devices) : '';
+        if(popup.devices === hash) return;
+        popup.devices = hash;
+
+        grid.clear();
+        for(const device of devices ?? []) {
+            const deviceGrid = new Grid({
+                numCols: 2,
+                styleClass: 'astra-monitor-menu-subgrid',
+                xExpand: true,
+            });
+
+            deviceGrid.addToGrid(
+                new St.Label({
+                    text: device.device,
+                    styleClass: 'astra-monitor-menu-label',
+                    xExpand: true,
+                }),
+                2
+            );
+
+            deviceGrid.addToGrid(
+                new St.Label({
+                    text: Utils.capitalize(device.type),
+                    styleClass: 'astra-monitor-menu-unmonitored',
+                    xExpand: true,
+                })
+            );
+
+            deviceGrid.addToGrid(
+                new St.Label({
+                    text:
+                        Utils.formatBytes(device.used, unit as any, 3) +
+                        ' / ' +
+                        Utils.formatBytes(device.size, unit as any, 3),
+                    styleClass: 'astra-monitor-menu-value',
+                    xExpand: true,
+                })
+            );
+
+            grid.addToGrid(deviceGrid);
         }
     }
 
@@ -836,99 +656,14 @@ export default class MemoryMenu extends MenuBase {
                 this.memoryUsagePercLabel.text =
                     Math.round((memoryUsage.used / memoryUsage.total) * 100.0) + '%';
 
-                if(memoryUsage.used && !isNaN(memoryUsage.used))
-                    this.memoryUsedQty.text = Utils.formatBytes(memoryUsage.used, unit as any, 3);
+                const format = (value: number) =>
+                    isNaN(value) ? '-' : Utils.formatBytes(value, unit as any, 3);
+                this.memoryUsedQty.text = format(memoryUsage.used);
+                this.memoryAllocatedQty.text = format(memoryUsage.allocated);
+                this.memoryFreeQty.text = format(memoryUsage.free);
 
-                if(memoryUsage.allocated && !isNaN(memoryUsage.allocated))
-                    this.memoryAllocatedQty.text = Utils.formatBytes(
-                        memoryUsage.allocated,
-                        unit as any,
-                        3
-                    );
-
-                if(memoryUsage.free && !isNaN(memoryUsage.free))
-                    this.memoryFreeQty.text = Utils.formatBytes(memoryUsage.free, unit as any, 3);
-
-                if(this.memoryUsagePopup) {
-                    this.memoryUsagePopup.totalQtyLabel!.text = Utils.formatBytes(
-                        memoryUsage.total,
-                        unit as any,
-                        3
-                    );
-
-                    if(memoryUsage.allocated && !isNaN(memoryUsage.allocated)) {
-                        this.memoryUsagePopup.allocatedQtyLabel!.text = Utils.formatBytes(
-                            memoryUsage.allocated,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.allocatedPercLabel!.text =
-                            ((memoryUsage.allocated / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.used && !isNaN(memoryUsage.used)) {
-                        this.memoryUsagePopup.usedQtyLabel!.text = Utils.formatBytes(
-                            memoryUsage.used,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.usedPercLabel!.text =
-                            ((memoryUsage.used / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.free && !isNaN(memoryUsage.free)) {
-                        this.memoryUsagePopup.freeQtyLabel!.text = Utils.formatBytes(
-                            memoryUsage.free,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.freePercLabel!.text =
-                            ((memoryUsage.free / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.available && !isNaN(memoryUsage.available)) {
-                        this.memoryUsagePopup.availableLabel!.text = Utils.formatBytes(
-                            memoryUsage.available,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.availablePercLabel!.text =
-                            ((memoryUsage.available / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.allocatable && !isNaN(memoryUsage.allocatable)) {
-                        this.memoryUsagePopup.allocatableLabel!.text = Utils.formatBytes(
-                            memoryUsage.allocatable,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.allocatablePercLabel!.text =
-                            ((memoryUsage.allocatable / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.active && !isNaN(memoryUsage.active)) {
-                        this.memoryUsagePopup.activeQtyLabel!.text = Utils.formatBytes(
-                            memoryUsage.active,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.activePercLabel!.text =
-                            ((memoryUsage.active / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.buffers && !isNaN(memoryUsage.buffers)) {
-                        this.memoryUsagePopup.buffersQtyLabel!.text = Utils.formatBytes(
-                            memoryUsage.buffers,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.buffersPercLabel!.text =
-                            ((memoryUsage.buffers / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                    if(memoryUsage.cached && !isNaN(memoryUsage.cached)) {
-                        this.memoryUsagePopup.cachedQtyLabel!.text = Utils.formatBytes(
-                            memoryUsage.cached,
-                            unit as any,
-                            3
-                        );
-                        this.memoryUsagePopup.cachedPercLabel!.text =
-                            ((memoryUsage.cached / memoryUsage.total) * 100).toFixed(1) + '%';
-                    }
-                }
+                for(const [key, labels] of this.memoryUsagePopup?.rows ?? [])
+                    this.setQuantity(labels, memoryUsage[key], memoryUsage.total);
             } else {
                 this.showMemoryUsageLoading();
             }
@@ -942,65 +677,48 @@ export default class MemoryMenu extends MenuBase {
         if(code === 'topProcesses') {
             const topProcesses = Utils.memoryMonitor.getCurrentValue('topProcesses');
             if(!topProcesses || !Array.isArray(topProcesses)) {
-                for(let i = 0; i < this.topProcesses.length; i++) {
-                    const topProcess = this.topProcesses[i];
-                    if(topProcess) {
-                        this.setLoading(topProcess.label, true);
-                        topProcess.label.text = '';
-                        topProcess.usage.text = '';
-                        topProcess.percentage.text = '';
+                this.clearTopProcesses();
+                return;
+            }
+
+            const unit = Config.get_string('memory-unit');
+            const loading = this.isOpenUpdatePending('topProcesses');
+
+            for(let i = 0; i < MemoryMonitor.TOP_PROCESSES_LIMIT; i++) {
+                const label = this.topProcesses[i];
+                const popup = this.topProcessesPopup?.processes?.get(i);
+
+                if(!topProcesses[i]) {
+                    if(label) {
+                        this.setLoading(label.label, loading);
+                        label.label.text = loading ? '' : '-';
+                        label.usage.text = '';
+                        label.percentage.text = '';
                     }
-                    if(this.topProcessesPopup) {
-                        const popup = this.topProcessesPopup.processes?.get(i);
-                        if(!popup) continue;
+                    if(popup) {
                         popup.label.text = '';
-                        popup.usage.text = '';
                         popup.description.text = '';
+                        popup.usage.text = '';
                         popup.percentage.text = '';
                     }
+                    continue;
                 }
-            } else {
-                const unit = Config.get_string('memory-unit');
-                const loading = this.isOpenUpdatePending('topProcesses');
 
-                for(let i = 0; i < MemoryMonitor.TOP_PROCESSES_LIMIT; i++) {
-                    if(!topProcesses[i]) {
-                        if(this.topProcesses[i]) {
-                            this.setLoading(this.topProcesses[i].label, loading);
-                            this.topProcesses[i].label.text = loading ? '' : '-';
-                            this.topProcesses[i].usage.text = '';
-                            this.topProcesses[i].percentage.text = '';
-                        }
-                        if(this.topProcessesPopup) {
-                            const popup = this.topProcessesPopup.processes?.get(i);
-                            if(!popup) continue;
-                            popup.label.text = '';
-                            popup.description.text = '';
-                            popup.usage.text = '';
-                            popup.percentage.text = '';
-                        }
-                        continue;
-                    }
+                const process = topProcesses[i].process;
+                const usage = Utils.formatBytes(topProcesses[i].usage, unit as any, 3);
+                const percentage = topProcesses[i].percentage.toFixed(1) + '%';
 
-                    const topProcess = topProcesses[i];
-                    const process = topProcess.process;
-                    const usage = topProcess.usage;
-                    const percentage = topProcess.percentage;
-
-                    if(this.topProcesses[i]) {
-                        this.setLoading(this.topProcesses[i].label, false);
-                        this.topProcesses[i].label.text = process.exec;
-                        this.topProcesses[i].usage.text = Utils.formatBytes(usage, unit as any, 3);
-                        this.topProcesses[i].percentage.text = percentage.toFixed(1) + '%';
-                    }
-                    if(this.topProcessesPopup) {
-                        const popup = this.topProcessesPopup.processes?.get(i);
-                        if(!popup) continue;
-                        popup.label.text = process.exec;
-                        popup.description.text = process.cmd;
-                        popup.usage.text = Utils.formatBytes(usage, unit as any, 3);
-                        popup.percentage.text = percentage.toFixed(1) + '%';
-                    }
+                if(label) {
+                    this.setLoading(label.label, false);
+                    label.label.text = process.exec;
+                    label.usage.text = usage;
+                    label.percentage.text = percentage;
+                }
+                if(popup) {
+                    popup.label.text = process.exec;
+                    popup.description.text = process.cmd;
+                    popup.usage.text = usage;
+                    popup.percentage.text = percentage;
                 }
             }
             return;
@@ -1020,141 +738,11 @@ export default class MemoryMenu extends MenuBase {
                 this.swapTotalQty.text = Utils.formatBytes(swapUsage.total, unit as any, 3);
                 this.swapUsedQty.text = Utils.formatBytes(swapUsage.used, unit as any, 3);
 
-                if(this.memorySwapPopup) {
-                    this.memorySwapPopup.totalQtyLabel!.text = Utils.formatBytes(
-                        swapUsage.total,
-                        unit as any,
-                        3
-                    );
-
-                    if(swapUsage.used && !isNaN(swapUsage.used)) {
-                        this.memorySwapPopup.usedQtyLabel!.text = Utils.formatBytes(
-                            swapUsage.used,
-                            unit as any,
-                            3
-                        );
-                        this.memorySwapPopup.usedPercLabel!.text =
-                            ((swapUsage.used / swapUsage.total) * 100).toFixed(1) + '%';
-                    } else {
-                        this.memorySwapPopup.usedQtyLabel!.text = '-';
-                        this.memorySwapPopup.usedPercLabel!.text = '';
-                    }
-
-                    if(swapUsage.free && !isNaN(swapUsage.free)) {
-                        this.memorySwapPopup.freeQtyLabel!.text = Utils.formatBytes(
-                            swapUsage.free,
-                            unit as any,
-                            3
-                        );
-                        this.memorySwapPopup.freePercLabel!.text =
-                            ((swapUsage.free / swapUsage.total) * 100).toFixed(1) + '%';
-                    } else {
-                        this.memorySwapPopup.freeQtyLabel!.text = '-';
-                        this.memorySwapPopup.freePercLabel!.text = '';
-                    }
-
-                    if(swapUsage.cached && !isNaN(swapUsage.cached)) {
-                        this.memorySwapPopup.cachedQtyLabel!.text = Utils.formatBytes(
-                            swapUsage.cached,
-                            unit as any,
-                            3
-                        );
-                        this.memorySwapPopup.cachedPercLabel!.text =
-                            ((swapUsage.cached / swapUsage.total) * 100).toFixed(1) + '%';
-                    } else {
-                        this.memorySwapPopup.cachedQtyLabel!.text = '-';
-                        this.memorySwapPopup.cachedPercLabel!.text = '';
-                    }
-
-                    if(swapUsage.zswap && !isNaN(swapUsage.zswap))
-                        this.memorySwapPopup.zswapQtyLabel!.text = Utils.formatBytes(
-                            swapUsage.zswap,
-                            unit as any,
-                            3
-                        );
-                    else this.memorySwapPopup.zswapQtyLabel!.text = '-';
-
-                    if(swapUsage.zswapped && !isNaN(swapUsage.zswapped))
-                        this.memorySwapPopup.zswappedQtyLabel!.text = Utils.formatBytes(
-                            swapUsage.zswapped,
-                            unit as any,
-                            3
-                        );
-                    else this.memorySwapPopup.zswappedQtyLabel!.text = '-';
-
-                    if(swapUsage.devices && Array.isArray(swapUsage.devices)) {
-                        const hash = JSON.stringify(swapUsage.devices);
-                        if(this.memorySwapPopup.devices !== hash) {
-                            const devicesGrid = this.memorySwapPopup.devicesGrid;
-                            if(devicesGrid) {
-                                devicesGrid.clear();
-
-                                for(let i = 0; i < swapUsage.devices.length; i++) {
-                                    const device = swapUsage.devices[i];
-
-                                    const deviceGrid = new Grid({
-                                        numCols: 2,
-                                        styleClass: 'astra-monitor-menu-subgrid',
-                                        xExpand: true,
-                                    });
-
-                                    deviceGrid.addToGrid(
-                                        new St.Label({
-                                            text: device.device,
-                                            styleClass: 'astra-monitor-menu-label',
-                                            xExpand: true,
-                                        }),
-                                        2
-                                    );
-
-                                    deviceGrid.addToGrid(
-                                        new St.Label({
-                                            text: Utils.capitalize(device.type),
-                                            styleClass: 'astra-monitor-menu-unmonitored',
-                                            xExpand: true,
-                                        })
-                                    );
-
-                                    deviceGrid.addToGrid(
-                                        new St.Label({
-                                            text:
-                                                Utils.formatBytes(device.used, unit as any, 3) +
-                                                ' / ' +
-                                                Utils.formatBytes(device.size, unit as any, 3),
-                                            styleClass: 'astra-monitor-menu-value',
-                                            xExpand: true,
-                                        })
-                                    );
-
-                                    devicesGrid.addToGrid(deviceGrid);
-                                }
-
-                                this.memorySwapPopup.devices = hash;
-                            }
-                        }
-                    } else {
-                        this.memorySwapPopup.devicesTitle!.hide();
-                        this.memorySwapPopup.devicesGrid!.hide();
-                        this.memorySwapPopup.devices = '';
-                    }
-                }
+                for(const [key, labels] of this.memorySwapPopup?.rows ?? [])
+                    this.setQuantity(labels, swapUsage[key] as number, swapUsage.total);
+                this.updateSwapDevices(swapUsage.devices);
             } else {
-                this.swapBar.setUsage(null);
-
-                this.swapTotalQty.text = '';
-                this.swapUsedQty.text = '';
-
-                if(this.memorySwapPopup) {
-                    this.memorySwapPopup.totalQtyLabel!.text = '';
-                    this.memorySwapPopup.usedQtyLabel!.text = '';
-                    this.memorySwapPopup.usedPercLabel!.text = '';
-                    this.memorySwapPopup.freeQtyLabel!.text = '';
-                    this.memorySwapPopup.freePercLabel!.text = '';
-                    this.memorySwapPopup.cachedQtyLabel!.text = '';
-                    this.memorySwapPopup.cachedPercLabel!.text = '';
-                    this.memorySwapPopup.zswapQtyLabel!.text = '';
-                    this.memorySwapPopup.zswappedQtyLabel!.text = '';
-                }
+                this.clearSwapUsage();
             }
             return;
         }

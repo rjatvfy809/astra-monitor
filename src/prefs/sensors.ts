@@ -33,12 +33,10 @@ type AstraMonitorPrefs = import('../../prefs.js').default;
 export default class Sensors {
     private general!: Adw.NavigationPage;
     private header!: Adw.NavigationPage;
-    private menu!: Adw.NavigationPage;
 
     constructor(prefs: AstraMonitorPrefs) {
         this.setupGeneral(prefs);
         this.setupHeader(prefs);
-        this.setupMenu(prefs);
     }
 
     public get generalPage() {
@@ -47,10 +45,6 @@ export default class Sensors {
 
     public get headerPage() {
         return this.header;
-    }
-
-    public get menuPage() {
-        return this.menu;
     }
 
     private setupGeneral(_prefs: AstraMonitorPrefs) {
@@ -81,21 +75,6 @@ export default class Sensors {
         const headerPage = this.getHeaderPage();
         toolbar.set_content(headerPage);
         this.headerPage.set_child(toolbar);
-    }
-
-    private setupMenu(_prefs: AstraMonitorPrefs) {
-        this.menu = new Adw.NavigationPage({
-            title: _('Sensors'),
-            tag: 'menu',
-        });
-        const toolbar = new Adw.ToolbarView();
-        const header = new Adw.HeaderBar();
-        header.showTitle = true;
-        toolbar.add_top_bar(header);
-
-        const menuPage = this.getMenuPage();
-        toolbar.set_content(menuPage);
-        this.menuPage.set_child(toolbar);
     }
 
     private getGeneralPage() {
@@ -351,226 +330,53 @@ export default class Sensors {
             group
         );
 
-        const tooltipSensor1Section = PrefsUtils.addExpanderRow(
-            { title: _('Tooltip Sensor 1') },
-            group,
-            'sensors'
-        );
-        PrefsUtils.addDropRow(
-            {
-                title: _('Source'),
-                tabs: 1,
-                useMarkup: true,
-            },
-            generateSensorSources,
-            'sensors-header-tooltip-sensor1',
-            tooltipSensor1Section,
-            'json',
-            '""'
-        );
-        PrefsUtils.addTextInputRow(
-            {
-                title: _('Short Name'),
-                subtitle: _('Short name to display in the tooltip.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor1-name',
-            tooltipSensor1Section,
-            ''
-        );
-        PrefsUtils.addSpinRow(
-            {
-                title: _('Value Digits'),
-                subtitle: _('Set -1 to auto. Number of digits after the decimal point.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor1-digits',
-            tooltipSensor1Section,
-            { min: -1, max: 3, digits: 0, step: 1, page: 1 },
-            true,
-            -1
-        );
-
-        const tooltipSensor2Section = PrefsUtils.addExpanderRow(
-            { title: _('Tooltip Sensor 2') },
-            group,
-            'sensors'
-        );
-        PrefsUtils.addDropRow(
-            {
-                title: _('Source'),
-                tabs: 1,
-                useMarkup: true,
-            },
-            generateSensorSources,
-            'sensors-header-tooltip-sensor2',
-            tooltipSensor2Section,
-            'json',
-            '""'
-        );
-        PrefsUtils.addTextInputRow(
-            {
-                title: _('Short Name'),
-                subtitle: _('Short name to display in the tooltip.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor2-name',
-            tooltipSensor2Section,
-            ''
-        );
-        PrefsUtils.addSpinRow(
-            {
-                title: _('Value Digits'),
-                subtitle: _('Set -1 to auto. Number of digits after the decimal point.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor2-digits',
-            tooltipSensor2Section,
-            { min: -1, max: 3, digits: 0, step: 1, page: 1 },
-            true,
-            -1
-        );
-
-        const tooltipSensor3Section = PrefsUtils.addExpanderRow(
-            { title: _('Tooltip Sensor 3') },
-            group,
-            'sensors'
-        );
-        PrefsUtils.addDropRow(
-            {
-                title: _('Source'),
-                tabs: 1,
-                useMarkup: true,
-            },
-            generateSensorSources,
-            'sensors-header-tooltip-sensor3',
-            tooltipSensor3Section,
-            'json',
-            '""'
-        );
-        PrefsUtils.addTextInputRow(
-            {
-                title: _('Short Name'),
-                subtitle: _('Short name to display in the tooltip.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor3-name',
-            tooltipSensor3Section,
-            ''
-        );
-        PrefsUtils.addSpinRow(
-            {
-                title: _('Value Digits'),
-                subtitle: _('Set -1 to auto. Number of digits after the decimal point.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor3-digits',
-            tooltipSensor3Section,
-            { min: -1, max: 3, digits: 0, step: 1, page: 1 },
-            true,
-            -1
-        );
-
-        const tooltipSensor4Section = PrefsUtils.addExpanderRow(
-            { title: _('Tooltip Sensor 4') },
-            group,
-            'sensors'
-        );
-        PrefsUtils.addDropRow(
-            {
-                title: _('Source'),
-                tabs: 1,
-                useMarkup: true,
-            },
-            generateSensorSources,
-            'sensors-header-tooltip-sensor4',
-            tooltipSensor4Section,
-            'json',
-            '""'
-        );
-        PrefsUtils.addTextInputRow(
-            {
-                title: _('Short Name'),
-                subtitle: _('Short name to display in the tooltip.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor4-name',
-            tooltipSensor4Section,
-            ''
-        );
-        PrefsUtils.addSpinRow(
-            {
-                title: _('Value Digits'),
-                subtitle: _('Set -1 to auto. Number of digits after the decimal point.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor4-digits',
-            tooltipSensor4Section,
-            { min: -1, max: 3, digits: 0, step: 1, page: 1 },
-            true,
-            -1
-        );
-
-        const tooltipSensor5Section = PrefsUtils.addExpanderRow(
-            { title: _('Tooltip Sensor 5') },
-            group,
-            'sensors'
-        );
-        PrefsUtils.addDropRow(
-            {
-                title: _('Source'),
-                tabs: 1,
-                useMarkup: true,
-            },
-            generateSensorSources,
-            'sensors-header-tooltip-sensor5',
-            tooltipSensor5Section,
-            'json',
-            '""'
-        );
-        PrefsUtils.addTextInputRow(
-            {
-                title: _('Short Name'),
-                subtitle: _('Short name to display in the tooltip.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor5-name',
-            tooltipSensor5Section,
-            ''
-        );
-        PrefsUtils.addSpinRow(
-            {
-                title: _('Value Digits'),
-                subtitle: _('Set -1 to auto. Number of digits after the decimal point.'),
-                tabs: 1,
-            },
-            'sensors-header-tooltip-sensor5-digits',
-            tooltipSensor5Section,
-            { min: -1, max: 3, digits: 0, step: 1, page: 1 },
-            true,
-            -1
-        );
+        const tooltipTitles = [
+            _('Tooltip Sensor 1'),
+            _('Tooltip Sensor 2'),
+            _('Tooltip Sensor 3'),
+            _('Tooltip Sensor 4'),
+            _('Tooltip Sensor 5'),
+        ];
+        tooltipTitles.forEach((title, index) => {
+            const setting = `sensors-header-tooltip-sensor${index + 1}`;
+            const section = PrefsUtils.addExpanderRow({ title }, group, 'sensors');
+            PrefsUtils.addDropRow(
+                {
+                    title: _('Source'),
+                    tabs: 1,
+                    useMarkup: true,
+                },
+                generateSensorSources,
+                setting,
+                section,
+                'json',
+                '""'
+            );
+            PrefsUtils.addTextInputRow(
+                {
+                    title: _('Short Name'),
+                    subtitle: _('Short name to display in the tooltip.'),
+                    tabs: 1,
+                },
+                `${setting}-name`,
+                section,
+                ''
+            );
+            PrefsUtils.addSpinRow(
+                {
+                    title: _('Value Digits'),
+                    subtitle: _('Set -1 to auto. Number of digits after the decimal point.'),
+                    tabs: 1,
+                },
+                `${setting}-digits`,
+                section,
+                { min: -1, max: 3, digits: 0, step: 1, page: 1 },
+                true,
+                -1
+            );
+        });
 
         headerPage.add(group);
         return headerPage;
-    }
-
-    private getMenuPage() {
-        const menuPage = new Adw.PreferencesPage({
-            title: _('Menu'),
-        });
-
-        const group = new Adw.PreferencesGroup({});
-        menuPage.add(group);
-
-        PrefsUtils.addLabelRow(
-            {
-                title: _('Empty for now'),
-            },
-            '',
-            group
-        );
-
-        return menuPage;
     }
 }

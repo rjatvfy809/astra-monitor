@@ -120,7 +120,7 @@ export default class Config {
 
     static reset(key: string) {
         const settings = Config.settings;
-        if(!settings) return;
+        if(!settings || !settings.settingsSchema.has_key(key)) return;
 
         const schema = settings.settingsSchema.get_key(key);
         const type = schema.get_value_type();
@@ -130,32 +130,46 @@ export default class Config {
         if(type.equal(new GLib.VariantType('s'))) {
             if(Config.get_string(key) !== schema.get_default_value().get_string()[0]) {
                 Config.settings?.set_string(key, schema.get_default_value().get_string()[0]);
-                //Config.settings?.reset(key);
             }
         } else if(type.equal(new GLib.VariantType('b'))) {
             if(Config.get_boolean(key) !== schema.get_default_value().get_boolean()) {
                 Config.settings?.set_boolean(key, schema.get_default_value().get_boolean());
-                //Config.settings?.reset(key);
             }
         } else if(type.equal(new GLib.VariantType('i'))) {
             if(Config.get_int(key) !== schema.get_default_value().get_int32()) {
                 Config.settings?.set_int(key, schema.get_default_value().get_int32());
-                //Config.settings?.reset(key);
             }
         } else if(type.equal(new GLib.VariantType('d'))) {
             if(Config.get_double(key) !== schema.get_default_value().get_double()) {
                 Config.settings?.set_double(key, schema.get_default_value().get_double());
-                //Config.settings?.reset(key);
             }
         } else Utils.log('Unsupported type: ' + type);
     }
 
+    private static liveSettings?: Gio.Settings;
+
+    /**
+     * Groups the changes made until apply(), which must follow synchronously.
+     * Gio.Settings never leaves the delay mode: once in it, any later change (including
+     * those of the bindings) is lost unless apply() is called again. That's why a
+     * temporary object is delayed, and not the one everything else uses.
+     */
     static delay() {
-        Config.settings?.delay();
+        if(!Config.settings || Config.liveSettings) return;
+
+        const batch = new Gio.Settings({ settingsSchema: Config.settings.settingsSchema });
+        batch.delay();
+        Config.liveSettings = Config.settings;
+        Config.settings = batch;
     }
 
     static apply() {
-        Config.settings?.apply();
+        if(!Config.liveSettings) return;
+
+        const batch = Config.settings;
+        Config.settings = Config.liveSettings;
+        Config.liveSettings = undefined;
+        batch?.apply();
     }
 
     static bind(
@@ -247,11 +261,6 @@ export default class Config {
         }
     }
 
-    static disconnectAll(object: any) {
-        this.disconnect(object);
-        this.disconnectAfter(object);
-    }
-
     static clear(widget: any) {
         if(Config.bindMap.has(widget)) {
             const widgetBindings = Config.bindMap.get(widget);
@@ -314,7 +323,7 @@ export default class Config {
         if(!data) return;
 
         const imported = JSON.parse(data);
-        if(!imported) return;
+        if(!imported || typeof imported !== 'object') return;
 
         const settings = Config.settings;
         if(!settings) return;
@@ -324,11 +333,17 @@ export default class Config {
 
         const keys = Object.keys(imported);
         for(const key of keys) {
-            Config.reset(key);
+            // Exported by a version with other settings
+            if(!settings.settingsSchema.has_key(key)) {
+                Utils.log('Skipping unknown setting: ' + key);
+                continue;
+            }
 
             const value = imported[key];
 
             try {
+                Config.reset(key);
+
                 const schema = settings.settingsSchema.get_key(key);
                 const type = schema.get_value_type();
 
@@ -345,9 +360,23 @@ export default class Config {
 
         // Apply eventual fixes
         Utils.configUpdateFixes();
+
+        // Exported before the profiles existed: the current one takes the imported values,
+        // or syncing it would bring the previous ones back
+        if(!Object.prototype.hasOwnProperty.call(imported, 'profiles'))
+            Config.snapshotCurrentProfile();
+
         Config.settingsTransaction = false;
 
         Config.syncCurrentProfile();
+    }
+
+    /** Stores all the current settings in the current profile */
+    private static snapshotCurrentProfile() {
+        const currentProfile = Config.get_string('current-profile') || 'default';
+        const profiles = Config.get_json('profiles') || {};
+        profiles[currentProfile] = Config.getCurrentSettingsData(Config.globalSettingsKeys);
+        Config.set('profiles', profiles, 'json');
     }
 
     static resetSettings() {
@@ -364,6 +393,9 @@ export default class Config {
         }
 
         Config.apply();
+
+        // Creates the default profile again
+        Utils.configUpdateFixes();
         Config.settingsTransaction = false;
 
         Config.syncCurrentProfile();
@@ -382,20 +414,23 @@ export default class Config {
                 if(Config.globalSettingsKeys.includes(key)) continue;
 
                 Config.reset(key);
-                Config.updatedProfilesConfig(key, true);
             }
         } catch(e) {
             Utils.log('Error resetting profile: ' + e);
         }
 
         Config.apply();
+
+        // The defaults of some settings are only valid after the fixes
+        Utils.configUpdateFixes();
+        Config.snapshotCurrentProfile();
         Config.settingsTransaction = false;
 
         Config.syncCurrentProfile();
     }
 
-    static updatedProfilesConfig(key: string, forced: boolean = false) {
-        if(Config.settingsTransaction && !forced) return;
+    static updatedProfilesConfig(key: string) {
+        if(Config.settingsTransaction) return;
 
         const currentProfile = Config.get_string('current-profile') ?? 'default';
         const profilesData = Config.get_json('profiles');
@@ -447,27 +482,20 @@ export default class Config {
 
                     const value = profiles[currentProfile][key];
                     try {
-                        const schema = Config.settings?.settingsSchema.get_key(key);
-                        if(!schema) continue;
+                        const settingsSchema = Config.settings?.settingsSchema;
+                        if(!settingsSchema?.has_key(key)) continue;
 
+                        const schema = settingsSchema.get_key(key);
                         const type = schema.get_value_type();
-                        if(type.equal(new GLib.VariantType('s'))) {
-                            if(Config.get_string(key) !== value) {
-                                Config.set(key, value, 'string');
-                            }
-                        } else if(type.equal(new GLib.VariantType('b'))) {
-                            if(Config.get_boolean(key) !== value) {
-                                Config.set(key, value, 'boolean');
-                            }
-                        } else if(type.equal(new GLib.VariantType('i'))) {
-                            if(Config.get_int(key) !== value) {
-                                Config.set(key, value, 'int');
-                            }
-                        } else if(type.equal(new GLib.VariantType('d'))) {
-                            if(Config.get_double(key) !== value) {
-                                Config.set(key, value, 'number');
-                            }
-                        } else Utils.log('Unsupported type: ' + type);
+                        if(type.equal(new GLib.VariantType('s')))
+                            Config.set(key, value, 'string');
+                        else if(type.equal(new GLib.VariantType('b')))
+                            Config.set(key, value, 'boolean');
+                        else if(type.equal(new GLib.VariantType('i')))
+                            Config.set(key, value, 'int');
+                        else if(type.equal(new GLib.VariantType('d')))
+                            Config.set(key, value, 'number');
+                        else Utils.log('Unsupported type: ' + type);
                     } catch(e: any) {
                         Utils.error('Error syncing profile', e);
                     }

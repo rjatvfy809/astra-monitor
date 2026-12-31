@@ -99,6 +99,8 @@ type DeviceInfoPopupConfiguration = {
         parent?: boolean;
         checkNull?: boolean;
         formatAsBytes?: boolean;
+        /** bytes of each unit of the value */
+        scale?: number;
     }[];
 }[];
 
@@ -129,8 +131,9 @@ type TopProcessesPopup = MenuBase & {
     processes?: Map<number, TopProcess>;
 };
 
+const IDLE_ARROW_STYLE = 'color:rgba(255,255,255,0.5);';
+
 export default class StorageMenu extends MenuBase {
-    /*private storageSectionLabel!: St.Label;*/
     private storageActivityPopup!: StorageActivityPopup;
 
     private graph!: InstanceType<typeof StorageGraph>;
@@ -155,7 +158,7 @@ export default class StorageMenu extends MenuBase {
 
         Utils.verbose('Initializing storage menu');
 
-        /*this.storageSectionLabel = */ this.addMenuSection(_('Storage'));
+        this.addMenuSection(_('Storage'));
         this.createActivitySection();
         this.addTopProcesses();
         this.createDeviceList();
@@ -337,7 +340,7 @@ export default class StorageMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-up-symbolic'),
                 fallbackIconName: 'go-up-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             readContainer.add_child(readActivityIcon);
 
@@ -362,7 +365,7 @@ export default class StorageMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-down-symbolic'),
                 fallbackIconName: 'go-down-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             writeContainer.add_child(writeActivityIcon);
 
@@ -444,7 +447,7 @@ export default class StorageMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-up-symbolic'),
                 fallbackIconName: 'go-up-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             readContainer.add_child(readActivityIcon);
 
@@ -469,7 +472,7 @@ export default class StorageMenu extends MenuBase {
                 gicon: Utils.getLocalIcon('am-down-symbolic'),
                 fallbackIconName: 'go-down-symbolic',
                 styleClass: 'astra-monitor-menu-icon-mini',
-                style: 'color:rgba(255,255,255,0.5);',
+                style: IDLE_ARROW_STYLE,
             });
             writeContainer.add_child(writeActivityIcon);
 
@@ -545,9 +548,6 @@ export default class StorageMenu extends MenuBase {
         const devices = await Utils.getBlockDevicesAsync();
         if(!this.isOpen || generation !== this.deviceListGeneration) return;
 
-        if(devices.size > 0) this.noDevicesLabel.hide();
-        else this.noDevicesLabel.show();
-
         //filter ignored devices
         const ignoredDevices = Config.get_json('storage-ignored');
         if(ignoredDevices && Array.isArray(ignoredDevices) && ignoredDevices.length > 0) {
@@ -572,6 +572,8 @@ export default class StorageMenu extends MenuBase {
                 //Not a valid regex
             }
         }
+
+        this.noDevicesLabel.visible = devices.size === 0;
 
         // remove all devices that are not present anymore
         for(const [id, device] of this.devices.entries()) {
@@ -775,7 +777,7 @@ export default class StorageMenu extends MenuBase {
             gicon: Utils.getLocalIcon('am-up-symbolic'),
             fallbackIconName: 'go-up-symbolic',
             styleClass: 'astra-monitor-menu-icon-mini',
-            style: 'color:rgba(255,255,255,0.5);',
+            style: IDLE_ARROW_STYLE,
         });
         readContainer.add_child(readActivityIcon);
 
@@ -806,7 +808,7 @@ export default class StorageMenu extends MenuBase {
             gicon: Utils.getLocalIcon('am-down-symbolic'),
             fallbackIconName: 'go-down-symbolic',
             styleClass: 'astra-monitor-menu-icon-mini',
-            style: 'color:rgba(255,255,255,0.5);',
+            style: IDLE_ARROW_STYLE,
         });
         writeContainer.add_child(writeActivityIcon);
 
@@ -901,7 +903,7 @@ export default class StorageMenu extends MenuBase {
                     { key: 'min-io', label: _('Minimum IO Size'), formatAsBytes: true },
                     { key: 'opt-io', label: _('Optimal IO Size'), formatAsBytes: true },
                     { key: 'rota', label: _('Rotational'), checkNull: true },
-                    { key: 'rq-size', label: _('Request Size'), formatAsBytes: true },
+                    { key: 'rq-size', label: _('Request Size') },
                     { key: 'alignment', label: _('Alignment Offset'), formatAsBytes: true },
                     { key: 'disc-aln', label: _('Discard Alignment'), formatAsBytes: true },
                     { key: 'disc-gran', label: _('Discard Granularity'), formatAsBytes: true },
@@ -929,7 +931,7 @@ export default class StorageMenu extends MenuBase {
                 values: 'valuesS5',
                 sectionNr: 'section5',
                 fields: [
-                    { key: 'ra', label: _('Read Ahead'), formatAsBytes: true },
+                    { key: 'ra', label: _('Read Ahead'), formatAsBytes: true, scale: 1024 },
                     { key: 'sched', label: _('Scheduler') },
                     { key: 'dax', label: _('Direct Access'), checkNull: true },
                     { key: 'mq', label: _('Multiqueue'), checkNull: true },
@@ -1150,7 +1152,7 @@ export default class StorageMenu extends MenuBase {
             Utils.storageMonitor,
             'detailedStorageIO',
             'detailedStorageIO',
-            this.clear.bind(this, 'devices')
+            this.clearDevices.bind(this)
         );
         Utils.storageMonitor.listen(
             this,
@@ -1176,7 +1178,7 @@ export default class StorageMenu extends MenuBase {
                 Utils.storageMonitor,
                 'topProcesses',
                 'topProcesses',
-                this.clear.bind(this, 'topProcesses')
+                this.clearTopProcesses.bind(this)
             );
             Utils.storageMonitor.listen(
                 this,
@@ -1206,7 +1208,7 @@ export default class StorageMenu extends MenuBase {
                 Utils.storageMonitor.updateFrequency * 1000 * 2, // Halves the update frequency
                 () => {
                     this.update('deviceList', true);
-                    this.scheduleOpenUpdate('storageInfo', Utils.storageMonitor, () => {
+                    this.scheduleOwnUpdate('storageInfo', () => {
                         Utils.storageMonitor.requestUpdate('storageInfo');
                     });
                     return true;
@@ -1221,7 +1223,7 @@ export default class StorageMenu extends MenuBase {
             'storageInfo',
             this.update.bind(this, 'storageInfo', false)
         );
-        this.scheduleOpenUpdate('storageInfo', Utils.storageMonitor, () => {
+        this.scheduleOwnUpdate('storageInfo', () => {
             Utils.storageMonitor.requestUpdate('storageInfo');
         });
     }
@@ -1271,53 +1273,20 @@ export default class StorageMenu extends MenuBase {
                 this.setLoading(this.totalReadSpeedValueLabel, false);
                 this.setLoading(this.totalWriteSpeedValueLabel, false);
 
-                const unit = Config.get_string('storage-io-unit');
+                const formatSpeed = (value: number) =>
+                    value ? Utils.formatBytesPerSec(value, this.ioUnit, 3) : '-';
+                this.totalReadSpeedValueLabel.text = formatSpeed(current.bytesReadPerSec);
+                this.totalWriteSpeedValueLabel.text = formatSpeed(current.bytesWrittenPerSec);
 
-                if(current.bytesReadPerSec)
-                    this.totalReadSpeedValueLabel.text = Utils.formatBytesPerSec(
-                        current.bytesReadPerSec,
-                        unit as any,
-                        3
-                    );
-                else this.totalReadSpeedValueLabel.text = '-';
-
-                if(current.bytesWrittenPerSec)
-                    this.totalWriteSpeedValueLabel.text = Utils.formatBytesPerSec(
-                        current.bytesWrittenPerSec,
-                        unit as any,
-                        3
-                    );
-                else this.totalWriteSpeedValueLabel.text = '-';
-
-                if(this.storageActivityPopup) {
-                    if(this.storageActivityPopup.totalReadValueLabel) {
-                        if(current.totalBytesRead)
-                            this.storageActivityPopup.totalReadValueLabel.text = Utils.formatBytes(
-                                current.totalBytesRead,
-                                'kB-KB',
-                                3
-                            );
-                        else this.storageActivityPopup.totalReadValueLabel.text = '-';
-                    }
-                    if(this.storageActivityPopup.totalWriteValueLabel) {
-                        if(current.totalBytesWritten)
-                            this.storageActivityPopup.totalWriteValueLabel.text = Utils.formatBytes(
-                                current.totalBytesWritten,
-                                'kB-KB',
-                                3
-                            );
-                        else this.storageActivityPopup.totalWriteValueLabel.text = '-';
-                    }
-                }
+                this.updateTotals(
+                    this.storageActivityPopup,
+                    current.totalBytesRead,
+                    current.totalBytesWritten
+                );
             } else {
                 this.showStorageIOLoading();
 
-                if(this.storageActivityPopup) {
-                    if(this.storageActivityPopup.totalReadValueLabel)
-                        this.storageActivityPopup.totalReadValueLabel.text = '-';
-                    if(this.storageActivityPopup.totalWriteValueLabel)
-                        this.storageActivityPopup.totalWriteValueLabel.text = '-';
-                }
+                this.updateTotals(this.storageActivityPopup);
             }
             return;
         }
@@ -1327,79 +1296,25 @@ export default class StorageMenu extends MenuBase {
             if(current) {
                 for(const [id, device] of this.devices.entries()) {
                     if(device.data === null) continue;
-                    const kname = device.data.kname;
-                    if(kname) {
-                        const data = current.get(kname);
+                    const data = current.get(device.data.kname);
 
-                        if(data) {
-                            const unit = Config.get_string('storage-io-unit');
-
-                            if(data.bytesReadPerSec) {
-                                device.readValueLabel.text = Utils.formatBytesPerSec(
-                                    data.bytesReadPerSec,
-                                    unit as any,
-                                    3
-                                );
-                                const readColor =
-                                    Config.get_string('storage-menu-arrow-color1') ??
-                                    'rgba(29,172,214,1.0)';
-                                device.readActivityIcon.style = `color:${readColor};`;
-                            } else {
-                                device.readValueLabel.text = '-';
-                                device.readActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                            }
-
-                            if(data.bytesWrittenPerSec) {
-                                device.writeValueLabel.text = Utils.formatBytesPerSec(
-                                    data.bytesWrittenPerSec,
-                                    unit as any,
-                                    3
-                                );
-                                const writeColor =
-                                    Config.get_string('storage-menu-arrow-color2') ??
-                                    'rgba(214,29,29,1.0)';
-                                device.writeActivityIcon.style = `color:${writeColor};`;
-                            } else {
-                                device.writeValueLabel.text = '-';
-                                device.writeActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                            }
-
-                            const totalsPopup = this.devicesTotalsPopup.get(id);
-                            if(totalsPopup) {
-                                if(totalsPopup.totalReadValueLabel) {
-                                    if(data.totalBytesRead)
-                                        totalsPopup.totalReadValueLabel.text = Utils.formatBytes(
-                                            data.totalBytesRead,
-                                            'kB-KB',
-                                            3
-                                        );
-                                    else totalsPopup.totalReadValueLabel.text = '-';
-                                }
-                                if(totalsPopup.totalWriteValueLabel) {
-                                    if(data.totalBytesWritten)
-                                        totalsPopup.totalWriteValueLabel.text = Utils.formatBytes(
-                                            data.totalBytesWritten,
-                                            'kB-KB',
-                                            3
-                                        );
-                                    else totalsPopup.totalWriteValueLabel.text = '-';
-                                }
-                            }
-                        }
-                    } else {
-                        device.readValueLabel.text = '-';
-                        device.readActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                        device.writeValueLabel.text = '-';
-                        device.writeActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-
-                        const totalsPopup = this.devicesTotalsPopup.get(id);
-                        if(totalsPopup) {
-                            if(totalsPopup.totalReadValueLabel)
-                                totalsPopup.totalReadValueLabel.text = '-';
-                            if(totalsPopup.totalWriteValueLabel)
-                                totalsPopup.totalWriteValueLabel.text = '-';
-                        }
-                    }
+                    this.setActivity(
+                        device.readValueLabel,
+                        device.readActivityIcon,
+                        'read',
+                        data?.bytesReadPerSec
+                    );
+                    this.setActivity(
+                        device.writeValueLabel,
+                        device.writeActivityIcon,
+                        'write',
+                        data?.bytesWrittenPerSec
+                    );
+                    this.updateTotals(
+                        this.devicesTotalsPopup.get(id),
+                        data?.totalBytesRead,
+                        data?.totalBytesWritten
+                    );
                 }
             }
             return;
@@ -1422,119 +1337,33 @@ export default class StorageMenu extends MenuBase {
             const loading =
                 !topProcesses || !Array.isArray(topProcesses) || this.isOpenUpdatePending(code);
             for(let i = 0; i < StorageMonitor.TOP_PROCESSES_LIMIT; i++) {
-                if(loading || !topProcesses[i] || !topProcesses[i].process) {
-                    if(i < 3) {
-                        this.setLoading(this.topProcesses.labels[i].label, loading);
-                        this.topProcesses.labels[i].label.text = loading ? '' : '-';
-                        this.topProcesses.labels[i].read.value.text = '';
-                        this.topProcesses.labels[i].read.icon.style =
-                            'color:rgba(255,255,255,0.5);';
-                        this.topProcesses.labels[i].write.value.text = '';
-                        this.topProcesses.labels[i].write.icon.style =
-                            'color:rgba(255,255,255,0.5);';
+                const label = this.topProcesses.labels[i];
+                const popup = this.topProcessesPopup?.processes?.get(i);
+
+                if(loading || !topProcesses[i]?.process) {
+                    if(label) {
+                        this.clearTopProcess(label);
+                        this.setLoading(label.label, loading);
+                        if(!loading) label.label.text = '-';
                     }
+                    if(popup) this.setPopupProcessVisible(popup, false);
+                    continue;
+                }
 
-                    if(this.topProcessesPopup && this.topProcessesPopup.processes) {
-                        const popupElement = this.topProcessesPopup.processes.get(i);
-                        if(popupElement) {
-                            popupElement.label.text = '';
-                            popupElement.read.value.text = '';
-                            popupElement.write.value.text = '';
-                            popupElement.label.hide();
-                            popupElement.description?.hide();
-                            popupElement.read.container.hide();
-                            popupElement.write.container.hide();
-                        }
-                    }
-                } else {
-                    const unit = Config.get_string('storage-io-unit');
+                const { process, read, write } = topProcesses[i];
 
-                    const topProcess = topProcesses[i];
-                    const process = topProcess.process;
-                    const read = topProcess.read;
-                    const write = topProcess.write;
-
-                    if(i < 3) {
-                        this.setLoading(this.topProcesses.labels[i].label, false);
-                        this.topProcesses.labels[i].label.text = process.exec;
-
-                        if(read > 0) {
-                            const readColor =
-                                Config.get_string('storage-menu-arrow-color1') ??
-                                'rgba(29,172,214,1.0)';
-                            this.topProcesses.labels[i].read.icon.style = `color:${readColor};`;
-                            this.topProcesses.labels[i].read.value.text = Utils.formatBytesPerSec(
-                                read,
-                                unit as any,
-                                3
-                            );
-                        } else {
-                            this.topProcesses.labels[i].read.icon.style =
-                                'color:rgba(255,255,255,0.5);';
-                            this.topProcesses.labels[i].read.value.text = '-';
-                        }
-
-                        if(write > 0) {
-                            const writeColor =
-                                Config.get_string('storage-menu-arrow-color2') ??
-                                'rgba(214,29,29,1.0)';
-                            this.topProcesses.labels[i].write.icon.style = `color:${writeColor};`;
-                            this.topProcesses.labels[i].write.value.text = Utils.formatBytesPerSec(
-                                write,
-                                unit as any,
-                                3
-                            );
-                        } else {
-                            this.topProcesses.labels[i].write.icon.style =
-                                'color:rgba(255,255,255,0.5);';
-                            this.topProcesses.labels[i].write.value.text = '-';
-                        }
-                    }
-
-                    if(this.topProcessesPopup && this.topProcessesPopup.processes) {
-                        const popupElement = this.topProcessesPopup.processes.get(i);
-                        if(popupElement) {
-                            popupElement.label.show();
-                            popupElement.label.text = process.exec;
-
-                            if(popupElement.description) {
-                                popupElement.description.show();
-                                popupElement.description.text = process.cmd;
-                            }
-
-                            popupElement.read.container.show();
-                            if(read > 0) {
-                                const readColor =
-                                    Config.get_string('storage-menu-arrow-color1') ??
-                                    'rgba(29,172,214,1.0)';
-                                popupElement.read.icon.style = `color:${readColor};`;
-                                popupElement.read.value.text = Utils.formatBytesPerSec(
-                                    read,
-                                    unit as any,
-                                    3
-                                );
-                            } else {
-                                popupElement.read.icon.style = 'color:rgba(255,255,255,0.5);';
-                                popupElement.read.value.text = '-';
-                            }
-
-                            popupElement.write.container.show();
-                            if(write > 0) {
-                                const writeColor =
-                                    Config.get_string('storage-menu-arrow-color2') ??
-                                    'rgba(214,29,29,1.0)';
-                                popupElement.write.icon.style = `color:${writeColor};`;
-                                popupElement.write.value.text = Utils.formatBytesPerSec(
-                                    write,
-                                    unit as any,
-                                    3
-                                );
-                            } else {
-                                popupElement.write.icon.style = 'color:rgba(255,255,255,0.5);';
-                                popupElement.write.value.text = '-';
-                            }
-                        }
-                    }
+                if(label) {
+                    this.setLoading(label.label, false);
+                    label.label.text = process.exec;
+                    this.setActivity(label.read.value, label.read.icon, 'read', read);
+                    this.setActivity(label.write.value, label.write.icon, 'write', write);
+                }
+                if(popup) {
+                    this.setPopupProcessVisible(popup, true);
+                    popup.label.text = process.exec;
+                    if(popup.description) popup.description.text = process.cmd;
+                    this.setActivity(popup.read.value, popup.read.icon, 'read', read);
+                    this.setActivity(popup.write.value, popup.write.icon, 'write', write);
                 }
             }
             return;
@@ -1555,6 +1384,14 @@ export default class StorageMenu extends MenuBase {
                 return str;
             };
 
+            // lsblk lists [null] for an unmounted device
+            const getValue = (info: any, key: string) => {
+                const value = info[key];
+                if(!Array.isArray(value)) return value;
+                const items = value.filter(item => item);
+                return items.length > 0 ? items : undefined;
+            };
+
             const configuration = StorageMenu.deviceInfoPopupConfiguration;
 
             for(const [id, popup] of this.devicesInfoPopup.entries()) {
@@ -1573,12 +1410,12 @@ export default class StorageMenu extends MenuBase {
                     const values = popup[section.values];
 
                     for(const field of section.fields) {
-                        let value;
-                        if(info[field.key]) value = info[field.key];
-                        else if(field.parent && info.parent && info.parent[field.key])
-                            value = info.parent[field.key];
+                        let value = getValue(info, field.key);
+                        if(!value && field.parent && info.parent)
+                            value = getValue(info.parent, field.key);
 
-                        if(field.checkNull ? value != null : value) {
+                        if(field.checkNull ? value != null && value !== '' : value) {
+                            if(field.scale) value = Number(value) * field.scale;
                             const formattedValue = formatValue(value, field.formatAsBytes);
                             labels[i].text = field.label;
                             labels[i].show();
@@ -1624,43 +1461,73 @@ export default class StorageMenu extends MenuBase {
         this.topProcessesPopup.section!.text = _('Top processes') + ` (${GLib.get_user_name()})`;
     }
 
-    clear(code: string = 'all') {
-        if(code === 'all') {
-            this.totalReadSpeedValueLabel.text = '-';
-            this.totalWriteSpeedValueLabel.text = '-';
+    private get ioUnit(): any {
+        return Config.get_string('storage-io-unit');
+    }
+
+    /** Speed next to its arrow, which has got a color only while there is activity */
+    private setActivity(
+        label: St.Label,
+        icon: St.Icon,
+        direction: 'read' | 'write',
+        bytesPerSec?: number
+    ) {
+        if(!bytesPerSec || bytesPerSec <= 0) {
+            label.text = '-';
+            icon.style = IDLE_ARROW_STYLE;
+            return;
         }
 
-        if(code === 'all' || code === 'devices') {
-            for(const [_id, device] of this.devices.entries()) {
-                device.readValueLabel.text = '';
-                device.readActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-                device.writeValueLabel.text = '';
-                device.writeActivityIcon.style = 'color:rgba(255,255,255,0.5);';
-            }
-        }
+        const color =
+            direction === 'read'
+                ? Config.get_string('storage-menu-arrow-color1') || 'rgba(29,172,214,1.0)'
+                : Config.get_string('storage-menu-arrow-color2') || 'rgba(214,29,29,1.0)';
+        label.text = Utils.formatBytesPerSec(bytesPerSec, this.ioUnit, 3);
+        icon.style = `color:${color};`;
+    }
 
-        if(code === 'all' || code === 'topProcesses') {
-            for(const process of this.topProcesses.labels) {
-                this.setLoading(process.label, true);
-                process.label.text = '';
-                process.read.value.text = '';
-                process.read.icon.style = 'color:rgba(255,255,255,0.5);';
-                process.write.value.text = '';
-                process.write.icon.style = 'color:rgba(255,255,255,0.5);';
-            }
+    private updateTotals(
+        popup: StorageActivityPopup | DeviceTotalsPopup | undefined,
+        read?: number,
+        written?: number
+    ) {
+        const format = (value?: number) => (value ? Utils.formatBytes(value, 'kB-KB', 3) : '-');
+        if(popup?.totalReadValueLabel) popup.totalReadValueLabel.text = format(read);
+        if(popup?.totalWriteValueLabel) popup.totalWriteValueLabel.text = format(written);
+    }
 
-            for(let i = 0; i < StorageMonitor.TOP_PROCESSES_LIMIT; i++) {
-                const popupElement = this.topProcessesPopup?.processes?.get(i);
-                if(!popupElement) continue;
-                popupElement.label.text = '';
-                popupElement.read.value.text = '';
-                popupElement.write.value.text = '';
-                popupElement.label.hide();
-                popupElement.description?.hide();
-                popupElement.read.container.hide();
-                popupElement.write.container.hide();
-            }
+    private setPopupProcessVisible(process: TopProcess, visible: boolean) {
+        process.label.visible = visible;
+        if(process.description) process.description.visible = visible;
+        process.read.container.visible = visible;
+        process.write.container.visible = visible;
+    }
+
+    /** Clear elements before updating them (in case of a lagging update) */
+    private clearDevices() {
+        for(const device of this.devices.values()) {
+            device.readValueLabel.text = '';
+            device.readActivityIcon.style = IDLE_ARROW_STYLE;
+            device.writeValueLabel.text = '';
+            device.writeActivityIcon.style = IDLE_ARROW_STYLE;
         }
+    }
+
+    private clearTopProcess(process: TopProcess) {
+        process.label.text = '';
+        process.read.value.text = '';
+        process.read.icon.style = IDLE_ARROW_STYLE;
+        process.write.value.text = '';
+        process.write.icon.style = IDLE_ARROW_STYLE;
+    }
+
+    private clearTopProcesses() {
+        for(const process of this.topProcesses.labels) {
+            this.clearTopProcess(process);
+            this.setLoading(process.label, true);
+        }
+        for(const process of this.topProcessesPopup?.processes?.values() ?? [])
+            this.setPopupProcessVisible(process, false);
     }
 
     override destroy() {

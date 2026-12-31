@@ -22,7 +22,7 @@ import Adw from 'gi://Adw';
 
 import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-import PrefsUtils from './prefsUtils.js';
+import PrefsUtils, { Choice } from './prefsUtils.js';
 import Utils, { GpuInfo } from '../utils/utils.js';
 import Config from '../config.js';
 
@@ -31,12 +31,10 @@ type AstraMonitorPrefs = import('../../prefs.js').default;
 export default class Gpu {
     private general!: Adw.NavigationPage;
     private header!: Adw.NavigationPage;
-    private menu!: Adw.NavigationPage;
 
     constructor(prefs: AstraMonitorPrefs) {
         this.setupGeneral(prefs);
         this.setupHeader(prefs);
-        this.setupMenu(prefs);
     }
 
     public get generalPage() {
@@ -45,10 +43,6 @@ export default class Gpu {
 
     public get headerPage() {
         return this.header;
-    }
-
-    public get menuPage() {
-        return this.menu;
     }
 
     private setupGeneral(_prefs: AstraMonitorPrefs) {
@@ -81,21 +75,6 @@ export default class Gpu {
         this.headerPage.set_child(toolbar);
     }
 
-    private setupMenu(_prefs: AstraMonitorPrefs) {
-        this.menu = new Adw.NavigationPage({
-            title: _('GPU'),
-            tag: 'menu',
-        });
-        const toolbar = new Adw.ToolbarView();
-        const header = new Adw.HeaderBar();
-        header.showTitle = true;
-        toolbar.add_top_bar(header);
-
-        const menuPage = this.getMenuPage();
-        toolbar.set_content(menuPage);
-        this.menuPage.set_child(toolbar);
-    }
-
     private getGeneralPage() {
         const generalPage = new Adw.PreferencesPage({
             title: _('General'),
@@ -108,7 +87,7 @@ export default class Gpu {
                 subtitle:
                     _('Showing GPU info in the panel requires continuous GPU monitoring.') +
                     '\n' +
-                    'This may have a (minor) performance impact.' +
+                    _('This may have a (minor) performance impact.') +
                     '\n' +
                     _("Hint: You can instead choose to show GPU stats in Processors' menu."),
                 iconName: 'am-dialog-warning-symbolic',
@@ -122,22 +101,21 @@ export default class Gpu {
             group,
             { min: 1, max: 10, digits: 1, step: 0.1, page: 1 },
             true,
-            1.5
+            2.0
         );
 
+        const getGpuId = ({ domain, bus, slot, vendorId, productId }: GpuInfo) => ({
+            domain,
+            bus,
+            slot,
+            vendorId,
+            productId,
+        });
         const generateGpuChoices = async () => {
             const gpus = await Utils.getGPUsListAsync();
-            const choicesSource = [{ value: '', text: _('None') }];
-            for(const gpu of gpus) {
-                const keysToKeep = ['domain', 'bus', 'slot', 'vendorId', 'productId'];
-                const data = Object.keys(gpu)
-                    .filter(key => keysToKeep.includes(key))
-                    .reduce((obj: any, key: string) => {
-                        obj[key] = gpu[key as keyof GpuInfo];
-                        return obj;
-                    }, {});
-                choicesSource.push({ value: data, text: Utils.getGPUModelName(gpu) });
-            }
+            const choicesSource: Choice[] = [{ value: '', text: _('None') }];
+            for(const gpu of gpus)
+                choicesSource.push({ value: getGpuId(gpu), text: Utils.getGPUModelName(gpu) });
             return choicesSource;
         };
         PrefsUtils.addDropRow(
@@ -176,53 +154,18 @@ export default class Gpu {
                 const gpuMonitorValue = {
                     watch: 'gpu-data',
                     get: () => {
-                        let gpusData = Config.get_json('gpu-data');
-                        if(!Array.isArray(gpusData)) gpusData = [];
-                        for(const gpuData of gpusData) {
-                            if(Utils.isSameGpu(gpu, gpuData)) {
-                                return gpuData.monitor;
-                            }
-                        }
-                        return false;
+                        const gpusData = Config.get_json('gpu-data');
+                        if(!Array.isArray(gpusData)) return false;
+                        return gpusData.some(data => Utils.isSameGpu(gpu, data) && data.monitor);
                     },
                     set: (value: boolean) => {
-                        let changed = false;
-
-                        let gpusData = Config.get_json('gpu-data');
-                        if(!Array.isArray(gpusData)) gpusData = [];
-                        if(value) {
-                            let found = false;
-                            for(const gpuData of gpusData) {
-                                if(Utils.isSameGpu(gpu, gpuData)) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if(!found) {
-                                gpusData.push({
-                                    domain: gpu.domain,
-                                    bus: gpu.bus,
-                                    slot: gpu.slot,
-                                    vendorId: gpu.vendorId,
-                                    productId: gpu.productId,
-                                    monitor: true,
-                                });
-                                changed = true;
-                            }
-                        } else {
-                            for(const gpuData of gpusData) {
-                                if(
-                                    gpuData.domain === gpu.domain &&
-                                    gpuData.bus === gpu.bus &&
-                                    gpuData.slot === gpu.slot
-                                ) {
-                                    gpusData.splice(gpusData.indexOf(gpuData), 1);
-                                    changed = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if(changed) Config.set('gpu-data', gpusData, 'json');
+                        const gpusData = Config.get_json('gpu-data');
+                        const newData = Array.isArray(gpusData)
+                            ? gpusData.filter(data => !Utils.isSameGpu(gpu, data))
+                            : [];
+                        if(value) newData.push({ ...getGpuId(gpu), monitor: true });
+                        if(JSON.stringify(newData) !== JSON.stringify(gpusData))
+                            Config.set('gpu-data', newData, 'json');
                     },
                 };
 
@@ -467,24 +410,5 @@ export default class Gpu {
         );
         headerPage.add(group);
         return headerPage;
-    }
-
-    private getMenuPage() {
-        const menuPage = new Adw.PreferencesPage({
-            title: _('Menu'),
-        });
-
-        const group = new Adw.PreferencesGroup({});
-        menuPage.add(group);
-
-        PrefsUtils.addLabelRow(
-            {
-                title: _('Empty for now'),
-            },
-            '',
-            group
-        );
-
-        return menuPage;
     }
 }

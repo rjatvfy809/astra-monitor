@@ -240,12 +240,15 @@ export default GObject.registerClass(
             this.sensorLabel2.clutterText.lineWrap = false;
             this.sensorGrid.addToGrid(this.sensorLabel2);
 
-            Config.bind(
-                'sensors-header-sensor1-show',
-                this.valuesContainer,
-                'visible',
-                Gio.SettingsBindFlags.GET
-            );
+            const updateVisibility = () => {
+                this.valuesContainer.visible =
+                    Config.get_boolean('sensors-header-sensor1-show') ||
+                    Config.get_boolean('sensors-header-sensor2-show');
+                this.updateValues();
+            };
+            for(const key of ['sensors-header-sensor1-show', 'sensors-header-sensor2-show'])
+                Config.connect(this.valuesContainer, `changed::${key}`, updateVisibility);
+            updateVisibility();
 
             Utils.sensorsMonitor.listen(
                 this.valuesContainer,
@@ -256,45 +259,33 @@ export default GObject.registerClass(
 
         updateValues() {
             if(!this.visible) return;
-            if(
-                !Config.get_boolean('sensors-header-sensor1-show') &&
-                !Config.get_boolean('sensors-header-sensor2-show')
-            )
-                return;
-
-            let sensor1 = '-';
-            let sensor2 = '-';
+            const show1 = Config.get_boolean('sensors-header-sensor1-show');
+            const show2 = Config.get_boolean('sensors-header-sensor2-show');
+            if(!show1 && !show2) return;
 
             const sensorsData = Utils.sensorsMonitor.getCurrentValue('sensorsData');
-            if(sensorsData) {
-                const sensor1Source = Config.get_json('sensors-header-sensor1');
-                const sensor1Digits = Config.get_int('sensors-header-sensor1-digits');
-                sensor1 = this.applySource(sensorsData, sensor1Source, sensor1Digits);
+            const getText = (sensor: 'sensor1' | 'sensor2') => {
+                if(!sensorsData) return '-';
+                const source = Config.get_json(`sensors-header-${sensor}`);
+                const digits = Config.get_int(`sensors-header-${sensor}-digits`);
+                return this.applySource(sensorsData, source, digits);
+            };
 
-                if(Config.get_boolean('sensors-header-sensor2-show')) {
-                    const sensor2Source = Config.get_json('sensors-header-sensor2');
-                    const sensor2Digits = Config.get_int('sensors-header-sensor2-digits');
-                    sensor2 = this.applySource(sensorsData, sensor2Source, sensor2Digits);
-                } else {
-                    sensor2 = '';
-                }
-            }
-
-            if(sensor2) {
+            if(show1 && show2) {
                 this.sensorsNum = 2;
 
                 if(this.sensorsLayout === 'horizontal') {
-                    this.sensorLabel1.text = `${sensor1} |`;
-                    this.sensorLabel2.text = sensor2;
+                    this.sensorLabel1.text = `${getText('sensor1')} |`;
+                    this.sensorLabel2.text = getText('sensor2');
                     this.sensorLabel2.visible = true;
-                } else if(this.sensorsLayout === 'vertical') {
-                    this.sensorLabel1.text = `${sensor1}\n${sensor2}`;
+                } else {
+                    this.sensorLabel1.text = `${getText('sensor1')}\n${getText('sensor2')}`;
                     this.sensorLabel2.text = '';
                     this.sensorLabel2.visible = false;
                 }
             } else {
                 this.sensorsNum = 1;
-                this.sensorLabel1.text = sensor1;
+                this.sensorLabel1.text = getText(show1 ? 'sensor1' : 'sensor2');
                 this.sensorLabel2.visible = false;
             }
             this.fixContainerStyle();
@@ -310,12 +301,10 @@ export default GObject.registerClass(
             let service = sensorSource.service;
             if(service === 'sensors') service = 'lm_sensors';
 
-            if(!sensorsData[service as keyof SensorsData]) return '-';
-
             let node = sensorsData[service as keyof SensorsData];
 
             let step;
-            for(step of sensorSource.path) {
+            for(step of sensorSource.path ?? []) {
                 if(!node) return '-';
 
                 const tmp = node.children.get(step);
@@ -328,8 +317,8 @@ export default GObject.registerClass(
             let value;
             let unit;
 
-            if(!node.attrs.value) return '-';
             value = node.attrs.value;
+            if(value === undefined || value === null) return '-';
 
             if(node.attrs.unit) unit = node.attrs.unit;
             else unit = Utils.inferMeasurementUnit(step || '');

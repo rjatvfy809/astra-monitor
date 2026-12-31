@@ -31,16 +31,12 @@ trap cleanup EXIT
 
 cd "$EXTENSION_DIR" || { log_message "Error: Failed to change directory to $EXTENSION_DIR"; exit 1; }
 
-# Check if schemas are compiled
-if [ ! -f ./schemas/gschemas.compiled ]; then
-    command -v glib-compile-schemas >/dev/null 2>&1 || { log_message "Error: glib-compile-schemas is required but it's not installed. Aborting."; exit 1; }
-
-    log_message "Compiling schemas..."
-    glib-compile-schemas ./schemas
-    if [ $? -ne 0 ]; then
-        log_message "Failed to compile schemas"
-        exit 1
-    fi
+# Always compile the schemas: with an outdated file the extension doesn't start
+command -v glib-compile-schemas >/dev/null 2>&1 || { log_message "Error: glib-compile-schemas is required but it's not installed. Aborting."; exit 1; }
+log_message "Compiling schemas..."
+if ! glib-compile-schemas ./schemas; then
+    log_message "Failed to compile schemas"
+    exit 1
 fi
 
 # Check if tsc is installed

@@ -52,8 +52,6 @@ type SensorInfo = {
 };
 
 export default class SensorsMenu extends MenuBase {
-    /*private sensorsSectionLabel!: St.Label;*/
-
     private sensorsSection!: InstanceType<typeof Grid>;
     private noSensorsLabel!: St.Label;
     private sensorsLoadingIcon!: St.Icon;
@@ -66,23 +64,18 @@ export default class SensorsMenu extends MenuBase {
         this.createSensorsList();
         this.addUtilityButtons('sensors');
 
-        Config.connect(this, 'changed::sensors-ignored-regex', () => {
+        const resetList = () => {
             this.resetSensorsList();
             if(this.isOpen) Utils.sensorsMonitor.requestUpdate('sensorsData');
-        });
-        Config.connect(this, 'changed::sensors-ignored-category-regex', () => {
-            this.resetSensorsList();
-            if(this.isOpen) Utils.sensorsMonitor.requestUpdate('sensorsData');
-        });
-        Config.connect(this, 'changed::sensors-ignored-attribute-regex', () => {
-            this.resetSensorsList();
-            if(this.isOpen) Utils.sensorsMonitor.requestUpdate('sensorsData');
-        });
+        };
+        Config.connect(this, 'changed::sensors-ignored-regex', resetList);
+        Config.connect(this, 'changed::sensors-ignored-category-regex', resetList);
+        Config.connect(this, 'changed::sensors-ignored-attribute-regex', resetList);
     }
 
     createSensorsList() {
         if(this.sensorsSection === undefined) {
-            /*this.sensorsSectionLabel = */ this.addMenuSection(_('Sensors'));
+            this.addMenuSection(_('Sensors'));
 
             this.sensorsSection = new Grid({ styleClass: 'astra-monitor-menu-subgrid' });
             this.noSensorsLabel = new St.Label({
@@ -126,6 +119,16 @@ export default class SensorsMenu extends MenuBase {
             }
         }
 
+        // The rows are built once: build them again when a sensor has got other values,
+        // such as the few ones read for the panel while the menu was closed
+        for(const [id, sensor] of this.sensors.entries()) {
+            if(!this.hasSameValues(sensor, sensors.get(id)!)) {
+                this.resetSensorsList();
+                this.noSensorsLabel.hide();
+                break;
+            }
+        }
+
         // add new sensors / update existing sensors
         const idList: string[] = Array.from(sensors.keys());
 
@@ -158,6 +161,17 @@ export default class SensorsMenu extends MenuBase {
                 Utils.error('Error updating sensor', e);
             }
         }
+    }
+
+    private hasSameValues(sensor: SensorInfo, sensorData: SensorNode): boolean {
+        if(sensor.categories.size !== sensorData.children.size) return false;
+        for(const [categoryName, category] of sensorData.children) {
+            const values = sensor.categories.get(categoryName)?.values;
+            if(!values || values.size !== category.children.size) return false;
+            for(const valueName of category.children.keys())
+                if(!values.has(valueName)) return false;
+        }
+        return true;
     }
 
     createSensor(valueTree: Map<string, string[]>): SensorInfo {
@@ -337,27 +351,28 @@ export default class SensorsMenu extends MenuBase {
                     valueData.icon.fallbackIconName = icon.fallbackIconName;
 
                     let numericValue = value.attrs.value;
-                    if(numericValue === undefined) numericValue = 0;
+                    if(numericValue === undefined || isNaN(numericValue)) {
+                        valueData.value.text = '-';
+                        continue;
+                    }
 
-                    let strValue = numericValue + '';
                     if(unit === '°C') {
                         if(Config.get_string('sensors-temperature-unit') === 'fahrenheit') {
                             numericValue = Utils.celsiusToFahrenheit(numericValue);
                             unit = '°F';
                         }
-                        strValue = numericValue.toFixed(1);
-                    } else if(unit === 'W') {
-                        strValue = numericValue.toFixed(1);
-                        unit = ' ' + unit;
-                    } else if(unit === 'V') {
-                        strValue = numericValue.toFixed(2);
-                        unit = ' ' + unit;
-                    } else if(unit === 'RPM') {
-                        strValue = numericValue.toFixed(0);
-                        unit = ' ' + unit;
+                        valueData.value.text = numericValue.toFixed(1) + unit;
+                        continue;
                     }
 
-                    valueData.value.text = strValue + unit;
+                    let strValue = numericValue + '';
+                    if(unit === 'W') strValue = numericValue.toFixed(1);
+                    else if(unit === 'RPM') strValue = numericValue.toFixed(0);
+                    else if(unit === 'V' || !Number.isInteger(numericValue))
+                        strValue = numericValue.toFixed(2);
+                    if(unit) strValue += ' ' + unit;
+
+                    valueData.value.text = strValue;
                 }
             }
         }

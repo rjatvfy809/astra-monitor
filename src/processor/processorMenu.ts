@@ -84,7 +84,6 @@ type TopProcessesPopup = MenuBase & {
 };
 
 export default class ProcessorMenu extends MenuBase {
-    /*private cpuSectionLabel!: St.Label;*/
     private cpuInfoPopup!: CpuInfoPopup;
 
     private cpuTotalPerc!: St.Label;
@@ -111,7 +110,7 @@ export default class ProcessorMenu extends MenuBase {
     constructor(sourceActor: St.Widget, arrowAlignment: number, arrowSide: St.Side) {
         super(sourceActor, arrowAlignment, { name: 'Processor Menu', arrowSide });
 
-        /*this.cpuSectionLabel = */ this.addMenuSection(_('CPU'));
+        this.addMenuSection(_('CPU'));
         this.addName();
         this.addPercentage();
         this.addHistoryGraph();
@@ -809,20 +808,12 @@ export default class ProcessorMenu extends MenuBase {
 
         hoverButton.set_child(grid);
 
-        //this.createLoadAveragePopup(hoverButton);
-
         hoverButton.connect('enter-event', () => {
             hoverButton.style = defaultStyle + this.selectionStyle;
-
-            //if(this.cpuLoadAveragePopup) {
-            //    this.cpuLoadAveragePopup.open(AnimationUtils.getMenuParams(true));
         });
 
         hoverButton.connect('leave-event', () => {
             hoverButton.style = defaultStyle;
-
-            //if(this.cpuLoadAveragePopup)
-            //    this.cpuLoadAveragePopup.close(AnimationUtils.getMenuParams(true));
         });
         this.addToMenu(hoverButton, 2);
     }
@@ -851,8 +842,8 @@ export default class ProcessorMenu extends MenuBase {
             }
 
             if(this.isOpen && wasVisible !== this.gpuSection.container.visible) {
-                if(this.gpuSection.container.visible) this.gpuSection.onOpen();
-                else this.gpuSection.onClose();
+                if(this.gpuSection.container.visible) this.openGpuSection();
+                else this.closeGpuSection();
             }
         };
 
@@ -874,9 +865,7 @@ export default class ProcessorMenu extends MenuBase {
     }
 
     async onOpen() {
-        if(this.gpuSection?.container.visible) {
-            this.gpuSection.onOpen();
-        }
+        if(this.gpuSection?.container.visible) this.openGpuSection();
 
         //Update cpu usage percentage label
         this.updateFreshOrShowLoading(
@@ -906,7 +895,7 @@ export default class ProcessorMenu extends MenuBase {
             Utils.processorMonitor,
             'topProcesses',
             'topProcesses',
-            this.clear.bind(this, 'topProcesses')
+            this.clearTopProcesses.bind(this)
         );
         Utils.processorMonitor.listen(
             this,
@@ -940,12 +929,18 @@ export default class ProcessorMenu extends MenuBase {
             }
         });
 
-        const processorGpuShow = Config.get_boolean('processor-gpu');
-        const gpuHeaderShow = Config.get_boolean('gpu-header-show');
-        if(processorGpuShow && !gpuHeaderShow) {
-            Utils.gpuMonitor?.listen(this, 'gpuUpdateProcessor', () => {});
-            Utils.gpuMonitor?.listen(this, 'gpuUpdate', this.update.bind(this, 'gpuUpdate', false));
-        }
+    }
+
+    private openGpuSection() {
+        this.gpuSection.onOpen();
+        Utils.gpuMonitor?.listen(this, 'gpuUpdateProcessor', () => {});
+        Utils.gpuMonitor?.listen(this, 'gpuUpdate', this.update.bind(this, 'gpuUpdate', false));
+    }
+
+    private closeGpuSection() {
+        this.gpuSection?.onClose();
+        Utils.gpuMonitor?.unlisten(this, 'gpuUpdate');
+        Utils.gpuMonitor?.unlisten(this, 'gpuUpdateProcessor');
     }
 
     onClose() {
@@ -953,7 +948,7 @@ export default class ProcessorMenu extends MenuBase {
         this.menuUptimeTimer?.stop();
         this.menuUptimeTimer = null;
 
-        this.gpuSection?.onClose();
+        this.closeGpuSection();
 
         if(this.lazyCoresPopupTimer != null) {
             GLib.source_remove(this.lazyCoresPopupTimer);
@@ -965,9 +960,6 @@ export default class ProcessorMenu extends MenuBase {
         Utils.processorMonitor.unlisten(this.graph, 'cpuUsage');
         Utils.processorMonitor.unlisten(this, 'topProcesses');
         Utils.processorMonitor.unlisten(this, 'loadAverage');
-
-        Utils.gpuMonitor?.unlisten(this, 'gpuUpdate');
-        Utils.gpuMonitor?.unlisten(this, 'gpuUpdateProcessor');
     }
 
     private showCpuUsageLoading() {
@@ -981,42 +973,18 @@ export default class ProcessorMenu extends MenuBase {
         for(const label of this.loadAverageValues) this.setLoading(label, true);
     }
 
-    clear(code: string = 'all') {
-        //Clear elements before updating them (in case of a lagging update)
-
-        if(code === 'all' || code === 'cpuUsage') {
-            this.cpuTotalPerc.text = '-';
-            this.cpuUserPerc.text = '-';
-            this.cpuSystemPerc.text = '-';
+    /** Clear elements before updating them (in case of a lagging update) */
+    private clearTopProcesses() {
+        for(const process of this.topProcesses) {
+            this.setLoading(process.label, true);
+            process.label.text = '';
+            process.percentage.text = '';
         }
 
-        if(code === 'all' || code === 'topProcesses') {
-            for(let i = 0; i < this.topProcesses.length; i++) {
-                this.setLoading(this.topProcesses[i].label, true);
-                this.topProcesses[i].label.text = '';
-                this.topProcesses[i].percentage.text = '';
-            }
-
-            for(let i = 0; i < ProcessorMonitor.TOP_PROCESSES_LIMIT; i++) {
-                const popup = this.topProcessesPopup?.processes?.get(i);
-                if(!popup) continue;
-                popup.label.text = '';
-                popup.percentage.text = '';
-                popup.description.text = '';
-            }
-        }
-
-        if(code === 'all' || code === 'loadAverage') {
-            for(let i = 0; i < this.loadAverageValues.length; i++)
-                this.loadAverageValues[i].text = '-';
-        }
-
-        if(code === 'all' || code === 'systemUptime') {
-            this.menuUptime.text = '';
-        }
-
-        if(code === 'all' || code === 'gpuUpdate') {
-            this.gpuSection?.clear();
+        for(const popup of this.topProcessesPopup?.processes?.values() ?? []) {
+            popup.label.text = '';
+            popup.percentage.text = '';
+            popup.description.text = '';
         }
     }
 
@@ -1082,7 +1050,7 @@ export default class ProcessorMenu extends MenuBase {
                     } else {
                         core.bar.setUsage([usage[i]]);
 
-                        if(!usage[i] || !usage[i].total || isNaN(usage[i].total))
+                        if(usage[i].total === undefined || isNaN(usage[i].total))
                             core.percentage.text = '-';
                         else if(usage[i].total === 100) core.percentage.text = '100%';
                         else core.percentage.text = usage[i].total.toFixed(1) + '%';
@@ -1132,67 +1100,45 @@ export default class ProcessorMenu extends MenuBase {
         if(code === 'topProcesses') {
             const topProcesses = Utils.processorMonitor.getCurrentValue('topProcesses');
             if(!topProcesses || !Array.isArray(topProcesses)) {
-                for(let i = 0; i < this.topProcesses.length; i++) {
-                    const topProcess = this.topProcesses[i];
-                    if(topProcess) {
-                        this.setLoading(topProcess.label, true);
-                        topProcess.label.text = '';
-                        topProcess.percentage.text = '';
+                this.clearTopProcesses();
+                return;
+            }
+
+            const loading = this.isOpenUpdatePending('topProcesses');
+            const multiplier = Config.get_boolean('processor-menu-top-processes-percentage-core')
+                ? Utils.processorMonitor.getCpuTopology().length || 1
+                : 1;
+
+            for(let i = 0; i < ProcessorMonitor.TOP_PROCESSES_LIMIT; i++) {
+                const label = this.topProcesses[i];
+                const popup = this.topProcessesPopup?.processes?.get(i);
+
+                if(!topProcesses[i]) {
+                    if(label) {
+                        this.setLoading(label.label, loading);
+                        label.label.text = loading ? '' : '-';
+                        label.percentage.text = '';
                     }
-                    if(this.topProcessesPopup) {
-                        const popup = this.topProcessesPopup.processes?.get(i);
-                        if(!popup) continue;
+                    if(popup) {
                         popup.label.text = '';
                         popup.description.text = '';
                         popup.percentage.text = '';
                     }
+                    continue;
                 }
-            } else {
-                const loading = this.isOpenUpdatePending('topProcesses');
-                for(let i = 0; i < ProcessorMonitor.TOP_PROCESSES_LIMIT; i++) {
-                    if(!topProcesses[i]) {
-                        if(this.topProcesses[i]) {
-                            this.setLoading(this.topProcesses[i].label, loading);
-                            this.topProcesses[i].label.text = loading ? '' : '-';
-                            this.topProcesses[i].percentage.text = '';
-                        }
-                        if(this.topProcessesPopup) {
-                            const popup = this.topProcessesPopup.processes?.get(i);
-                            if(!popup) continue;
-                            popup.label.text = '';
-                            popup.description.text = '';
-                            popup.percentage.text = '';
-                        }
-                        continue;
-                    }
 
-                    const perCore = Config.get_boolean(
-                        'processor-menu-top-processes-percentage-core'
-                    );
+                const { process, cpu } = topProcesses[i];
+                const percentage = (cpu * multiplier).toFixed(1) + '%';
 
-                    const topProcess = topProcesses[i];
-                    const process = topProcess.process;
-                    const cpu = topProcess.cpu;
-                    const numCores = Utils.processorMonitor.getCpuTopology().length || 1;
-
-                    if(this.topProcesses[i]) {
-                        this.setLoading(this.topProcesses[i].label, false);
-                        this.topProcesses[i].label.text = process.exec;
-
-                        if(perCore)
-                            this.topProcesses[i].percentage.text =
-                                (cpu * numCores).toFixed(1) + '%';
-                        else this.topProcesses[i].percentage.text = cpu.toFixed(1) + '%';
-                    }
-                    if(this.topProcessesPopup) {
-                        const popup = this.topProcessesPopup.processes?.get(i);
-                        if(!popup) continue;
-                        popup.label.text = process.exec;
-                        popup.description.text = process.cmd;
-
-                        if(perCore) popup.percentage.text = (cpu * numCores).toFixed(1) + '%';
-                        else popup.percentage.text = cpu.toFixed(1) + '%';
-                    }
+                if(label) {
+                    this.setLoading(label.label, false);
+                    label.label.text = process.exec;
+                    label.percentage.text = percentage;
+                }
+                if(popup) {
+                    popup.label.text = process.exec;
+                    popup.description.text = process.cmd;
+                    popup.percentage.text = percentage;
                 }
             }
             return;

@@ -171,19 +171,6 @@ export default class MenuBase extends PopupMenu.PopupMenu {
         return label;
     }
 
-    addMenuSeparator(
-        text: string,
-        add: boolean = true,
-        newLine: boolean = false
-    ): PopupMenu.PopupSeparatorMenuItem {
-        const separator = new PopupMenu.PopupSeparatorMenuItem(text);
-        if(add) {
-            if(newLine) this.grid.newLine();
-            this.addToMenu(separator, this.grid.getNumCols());
-        }
-        return separator;
-    }
-
     addToMenu(widget: any, colSpan: number = 1) {
         this.grid.addToGrid(widget, colSpan);
     }
@@ -366,7 +353,9 @@ export default class MenuBase extends PopupMenu.PopupMenu {
 
         // System Monitor
         const appSys = Shell.AppSystem.get_default();
-        let app = appSys.lookup_app('org.gnome.SystemMonitor.desktop');
+        const app =
+            appSys.lookup_app('org.gnome.SystemMonitor.desktop') ??
+            appSys.lookup_app('gnome-system-monitor.desktop'); // GNOME <=45
         if(app) {
             this.systemMonitorButton = new St.Button({ styleClass: 'button' });
             this.systemMonitorButton.child = new St.Icon({
@@ -379,22 +368,6 @@ export default class MenuBase extends PopupMenu.PopupMenu {
                 app.activate();
             });
             this.utilityBox.add_child(this.systemMonitorButton);
-        } else {
-            // GNOME <=45
-            app = appSys.lookup_app('gnome-system-monitor.desktop');
-            if(app) {
-                this.systemMonitorButton = new St.Button({ styleClass: 'button' });
-                this.systemMonitorButton.child = new St.Icon({
-                    gicon: Utils.getLocalIcon('am-system-monitor-symbolic'),
-                    fallbackIconName: 'org.gnome.SystemMonitor-symbolic',
-                });
-
-                Signal.connect(this.systemMonitorButton, 'clicked', () => {
-                    this.close(AnimationUtils.getMenuParams(true));
-                    app.activate();
-                });
-                this.utilityBox.add_child(this.systemMonitorButton);
-            }
         }
 
         // Astra Monitor preferences
@@ -500,8 +473,18 @@ export default class MenuBase extends PopupMenu.PopupMenu {
         requestUpdate: () => void,
         openDelayMs: number = 100
     ) {
+        // The next regular update is close enough
+        if(!this.shouldRequestOpenUpdate(monitor, openDelayMs)) this.cancelOpenUpdate(code);
+        else this.scheduleOwnUpdate(code, requestUpdate, openDelayMs);
+    }
+
+    /** Like scheduleOpenUpdate, for values which the regular updates of the monitor don't read */
+    protected scheduleOwnUpdate(
+        code: string,
+        requestUpdate: () => void,
+        openDelayMs: number = 100
+    ) {
         this.cancelOpenUpdate(code);
-        if(!this.shouldRequestOpenUpdate(monitor, openDelayMs)) return;
 
         const lifecycleGeneration = this.lifecycleGeneration;
         const timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, openDelayMs, () => {

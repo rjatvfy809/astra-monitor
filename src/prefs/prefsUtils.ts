@@ -37,7 +37,6 @@ type RowProps = {
     iconName?: string;
     tabs?: number;
     useMarkup?: boolean;
-    readOnly?: boolean;
 };
 
 type AdjustamentProps = {
@@ -47,6 +46,8 @@ type AdjustamentProps = {
     step?: number;
     page?: number;
 };
+
+type RowContainer = Adw.PreferencesGroup | Adw.ExpanderRow;
 
 type SwitchCallback = {
     watch: string;
@@ -60,26 +61,23 @@ export type Choice = { value: any; text: string; disabled?: boolean };
 export default class PrefsUtils {
     public static expanded: Map<string, any>;
 
+    /** Text inputs edited but not saved yet */
+    private static pendingInputs: Map<Gtk.Entry, () => void> = new Map();
+
+    /** Saves the edited text inputs without waiting for their delay */
+    public static flushInputs() {
+        for(const commit of [...PrefsUtils.pendingInputs.values()]) commit();
+    }
+
     public static addExpanderRow(
         props: RowProps,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         groupTag: string,
         callback?: (expanded: boolean) => void
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const data: any = {
-            ...props,
-            useMarkup: true,
-        };
-
-        const section = new Adw.ExpanderRow(data);
-        if(tabs) section.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(section, iconName);
+        const { tabs, iconName, ...rowProps } = props;
+        const section = new Adw.ExpanderRow({ ...rowProps, useMarkup: true });
+        PrefsUtils.addRow(section, group, tabs, iconName);
 
         section.connect('notify::expanded', widget => {
             if(callback) callback(widget.expanded);
@@ -90,88 +88,62 @@ export default class PrefsUtils {
                     expanderRow.expanded = false;
                 }
                 PrefsUtils.expanded.set(groupTag, widget);
-            } else {
-                if(expanderRow === widget) {
-                    PrefsUtils.expanded.delete(groupTag);
-                }
+            } else if(expanderRow === widget) {
+                PrefsUtils.expanded.delete(groupTag);
             }
         });
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(section);
-        else (group as Adw.ExpanderRow).add_row(section);
         return section;
     }
 
-    public static addLabelRow(
-        props: RowProps,
-        label: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow
-    ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
-
-        const labelWidget = new Gtk.Label({ label });
-        row.add_suffix(labelWidget);
+    public static addLabelRow(props: RowProps, label: string, group: RowContainer) {
+        const row = PrefsUtils.createRow(props, group);
+        row.add_suffix(new Gtk.Label({ label }));
     }
 
     public static addTextInputRow(
         props: RowProps,
         setting: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         reset?: string
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
+        const row = PrefsUtils.createRow(props, group);
 
         const entry = new Gtk.Entry({
             text: Config.get_string(setting) || '',
             halign: Gtk.Align.END,
             valign: Gtk.Align.CENTER,
         });
-        let timeoutId: GLib.Source;
 
-        entry.connect('changed', widget => {
-            clearTimeout(timeoutId);
-            timeoutId = setTimeout(() => {
-                Config.set(setting, widget.get_text(), 'string');
-            }, 1000);
+        let timeoutId: GLib.Source | undefined;
+        const cancel = () => {
+            if(timeoutId) clearTimeout(timeoutId);
+            timeoutId = undefined;
+            PrefsUtils.pendingInputs.delete(entry);
+        };
+        const commit = () => {
+            if(!timeoutId) return;
+            cancel();
+            const text = entry.get_text();
+            if(text !== Config.get_string(setting)) Config.set(setting, text, 'string');
+        };
+
+        entry.connect('changed', () => {
+            cancel();
+            timeoutId = setTimeout(commit, 1000);
+            PrefsUtils.pendingInputs.set(entry, commit);
+        });
+
+        Config.connect(entry, 'changed::' + setting, () => {
+            const text = Config.get_string(setting) || '';
+            if(entry.get_text() !== text) entry.set_text(text);
+            cancel();
         });
 
         if(reset !== undefined) {
-            const resetButton = new Gtk.Button({
-                halign: Gtk.Align.END,
-                valign: Gtk.Align.CENTER,
-                hexpand: false,
-                vexpand: false,
-                iconName: 'edit-undo-symbolic',
-                sensitive: true,
-            });
-
-            resetButton.connect('clicked', () => {
-                Config.set(setting, reset, 'string');
+            PrefsUtils.addResetButton(row, () => {
                 entry.set_text(reset);
+                commit();
             });
-            row.add_suffix(resetButton);
         }
 
         row.add_suffix(entry);
@@ -180,44 +152,20 @@ export default class PrefsUtils {
 
     public static addButtonRow(
         props: RowProps,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         callback?: (...args: any[]) => void
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
-
+        const row = PrefsUtils.createRow(props, group);
         row.activatable = true;
         if(callback) row.connect('activated', callback);
         return row;
     }
 
-    public static addLinkRow(
-        props: RowProps,
-        url: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow
-    ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const row = new Adw.ActionRow({
-            ...props,
-            title: `🔗 ${props.title}`,
-            useMarkup: true,
-        });
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
+    public static addLinkRow(props: RowProps, url: string, group: RowContainer) {
+        const row = PrefsUtils.createRow(
+            { ...props, title: `🔗 ${props.title}`, useMarkup: true },
+            group
+        );
 
         const linkBtn = new Gtk.LinkButton({
             label: '',
@@ -230,49 +178,19 @@ export default class PrefsUtils {
         row.activatableWidget = linkBtn;
     }
 
-    public static addStatusLabel(
-        props: RowProps,
-        iconName: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow
-    ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const row = new Adw.ActionRow(props);
-        const box = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 10 });
-        const icon = new Gtk.Image({ iconName: iconName, pixelSize: 16 });
-        icon.set_margin_end(10);
-        box.append(icon);
-        row.add_prefix(box);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
-
-        return {
-            row: row,
-            icon: icon,
-        };
+    public static addStatusLabel(props: RowProps, iconName: string, group: RowContainer) {
+        const row = PrefsUtils.createRow(props, group);
+        const icon = new Gtk.Image({ iconName, pixelSize: 16, marginEnd: 10 });
+        row.add_prefix(icon);
+        return { row, icon };
     }
 
     public static addSwitchRow(
         props: RowProps,
         setting: string | SwitchCallback,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow
+        group: RowContainer
     ) {
-        const tabs = props.tabs;
-        const readOnly = props.readOnly;
-        delete props.tabs;
-        delete props.readOnly;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
+        const row = PrefsUtils.createRow(props, group);
 
         const isCallback = typeof setting !== 'string';
         const toggle = new Gtk.Switch({
@@ -287,13 +205,9 @@ export default class PrefsUtils {
                 setting.set(state);
                 return false;
             });
-            Config.connect(this, 'changed::' + setting.watch, () => {
+            Config.connect(toggle, 'changed::' + setting.watch, () => {
                 toggle.active = setting.get();
             });
-        }
-
-        if(readOnly) {
-            toggle.set_sensitive(false);
         }
 
         row.add_suffix(toggle);
@@ -303,64 +217,36 @@ export default class PrefsUtils {
     public static addColorRow(
         props: RowProps,
         setting: string | ColorCallback,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         reset?: string
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
+        const row = PrefsUtils.createRow(props, group);
         const isCallback = typeof setting === 'function';
 
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
-
-        const button = new Gtk.ColorButton();
-        {
+        const button = new Gtk.ColorButton({ useAlpha: true });
+        const showColor = (color?: string | null) => {
             const rgba = new Gdk.RGBA();
-            if(isCallback) rgba.parse('rgba(0,0,0,0)');
-            else rgba.parse(Config.get_string(setting) || 'rgba(0,0,0,0)');
-            button.useAlpha = true;
+            rgba.parse(color || 'rgba(0,0,0,0)');
             button.set_rgba(rgba);
-        }
+        };
+        const save = (color: string) => {
+            if(isCallback) setting(color);
+            else Config.set(setting, color, 'string');
+        };
 
-        button.connect('color-set', widget => {
-            if(isCallback) setting(widget.get_rgba().to_string() || '');
-            else Config.set(setting, widget.get_rgba().to_string(), 'string');
-        });
+        showColor(isCallback ? undefined : Config.get_string(setting));
+        button.connect('color-set', widget => save(widget.get_rgba().to_string() || ''));
 
         if(!isCallback) {
-            Config.connect(this, 'changed::' + setting, () => {
-                const rgba = new Gdk.RGBA();
-                rgba.parse(Config.get_string(setting) || 'rgba(0,0,0,0)');
-                button.set_rgba(rgba);
+            Config.connect(button, 'changed::' + setting, () => {
+                showColor(Config.get_string(setting));
             });
         }
 
         if(reset !== undefined) {
-            const resetButton = new Gtk.Button({
-                halign: Gtk.Align.END,
-                valign: Gtk.Align.CENTER,
-                hexpand: false,
-                vexpand: false,
-                iconName: 'edit-undo-symbolic',
-                sensitive: true,
-            });
-            row.add_suffix(resetButton);
-
-            resetButton.connect('clicked', () => {
-                if(isCallback) setting(reset);
-                else Config.set(setting, reset, 'string');
-
-                const rgba = new Gdk.RGBA();
-                rgba.parse(reset);
-                button.set_rgba(rgba);
+            PrefsUtils.addResetButton(row, () => {
+                save(reset);
+                showColor(reset);
             });
         }
 
@@ -370,364 +256,160 @@ export default class PrefsUtils {
 
     public static addDropRow(
         props: RowProps,
-        values: Choice[] | (() => Promise<Choice[]>),
+        values: () => Promise<Choice[]>,
         setting: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         type: TypeEnumStr = 'int',
         reset?: string
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
+        const row = PrefsUtils.createRow(props, group);
         row.add_suffix(new Gtk.Box({ widthRequest: 10 }));
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
 
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
-
-        let resetButton: Gtk.Button | undefined;
-        if(reset !== undefined) {
-            resetButton = new Gtk.Button({
-                halign: Gtk.Align.END,
-                valign: Gtk.Align.CENTER,
-                hexpand: false,
-                vexpand: false,
-                iconName: 'edit-undo-symbolic',
-                sensitive: true,
+        const createFactory = (labelProps: Partial<Gtk.Label.ConstructorProps>) => {
+            const factory = new Gtk.SignalListItemFactory();
+            factory.connect('setup', (_factory, item) => {
+                (item as any).set_child(new Gtk.Label({ halign: Gtk.Align.START, ...labelProps }));
             });
-            row.add_suffix(resetButton);
-        }
-
-        const factory = new Gtk.SignalListItemFactory();
-        factory.connect('setup', (_factory, item) => {
-            const label = new Gtk.Label({
-                ellipsize: Pango.EllipsizeMode.END,
-                maxWidthChars: 80,
-                halign: Gtk.Align.START,
+            factory.connect('bind', (_factory, item) => {
+                (item as any).get_child().set_label((item as any).get_item().get_string());
             });
-            (item as any).set_child(label);
-        });
-
-        factory.connect('bind', (_factory, item) => {
-            const label = (item as any).get_child();
-            const value = (item as any).get_item().get_string();
-            label.set_label(value);
-        });
-
-        const listFactory = new Gtk.SignalListItemFactory();
-        listFactory.connect('setup', (_factory, item) => {
-            const label = new Gtk.Label({
-                halign: Gtk.Align.START,
-            });
-            (item as any).set_child(label);
-        });
-
-        listFactory.connect('bind', (_factory, item) => {
-            const label = (item as any).get_child();
-            const value = (item as any).get_item().get_string();
-            label.set_label(value);
-        });
+            return factory;
+        };
 
         const select = new Gtk.DropDown({
-            selected: -1,
             halign: Gtk.Align.END,
             valign: Gtk.Align.CENTER,
             hexpand: false,
             vexpand: false,
-            factory,
-            listFactory,
+            factory: createFactory({ ellipsize: Pango.EllipsizeMode.END, maxWidthChars: 80 }),
+            listFactory: createFactory({}),
         });
+
+        let choices: Choice[] = [];
+        let updating = false;
+
+        const showSelected = () => {
+            const index = PrefsUtils.findChoice(
+                choices,
+                PrefsUtils.getSavedValue(setting, type),
+                type
+            );
+            // Nothing is selected when the saved value isn't available anymore
+            const position = index === -1 ? Gtk.INVALID_LIST_POSITION : index;
+            if(select.selected !== position) select.selected = position;
+
+            const text = choices[index]?.text ?? '';
+            select.set_tooltip_text(text);
+            row.set_tooltip_text(text);
+        };
+
+        select.connect('notify::selected', () => {
+            const choice = choices[select.selected];
+            if(!updating && choice) PrefsUtils.saveChoice(setting, choice, type);
+        });
+
+        const update = () => {
+            values()
+                .then(newChoices => {
+                    updating = true;
+                    choices = newChoices;
+                    select.set_model(Gtk.StringList.new(choices.map(choice => choice.text)));
+                    showSelected();
+                })
+                .catch((e: any) => {
+                    Utils.error(`Error loading choices of ${setting}`, e);
+                })
+                .finally(() => {
+                    updating = false;
+                });
+        };
+        update();
+        Config.connect(select, 'changed::' + setting, update);
+
+        if(reset !== undefined) {
+            PrefsUtils.addResetButton(row, () => {
+                const choice = choices[PrefsUtils.findChoice(choices, reset, type)];
+                if(choice) PrefsUtils.saveChoice(setting, choice, type);
+            });
+        }
 
         row.add_suffix(select);
         row.activatableWidget = select;
-
-        let resetSignal: number | undefined;
-        let selectSignal: number | undefined;
-
-        const addChoices = (choices: Choice[]) => {
-            let savedValue: any;
-            switch(type) {
-                case 'boolean':
-                    savedValue = Config.get_boolean(setting);
-                    break;
-                case 'string':
-                    savedValue = Config.get_string(setting);
-                    break;
-                case 'int':
-                    savedValue = Config.get_int(setting);
-                    break;
-                case 'number':
-                    savedValue = Config.get_double(setting);
-                    break;
-                case 'json':
-                    savedValue = Config.get_string(setting);
-                    break;
-                default:
-                    savedValue = Config.get_value(setting);
-                    break;
-            }
-
-            let selected = -1;
-            choices.forEach((choice, index) => {
-                let value = choice.value;
-                if(type === 'json') value = JSON.stringify(value);
-                if(value === savedValue) selected = index;
-            });
-
-            if(selected >= 0 && select.selected !== selected) {
-                select.selected = selected;
-            }
-
-            if(choices[selected] && choices[selected].text) {
-                const text = choices[selected].text;
-                select.set_tooltip_text(text);
-                row.set_tooltip_text(text);
-            } else {
-                select.set_tooltip_text('');
-                row.set_tooltip_text('');
-            }
-        };
-
-        const setupModel = (choices: Choice[]) => {
-            if(resetSignal !== undefined) {
-                resetButton?.disconnect(resetSignal);
-            }
-            if(selectSignal !== undefined) {
-                select.disconnect(selectSignal);
-            }
-
-            const stringList = new Gtk.StringList();
-            for(const choice of choices) stringList.append(choice.text);
-            select.set_model(stringList);
-
-            resetSignal = resetButton?.connect('clicked', () => {
-                let selected = -1;
-                choices.forEach((choice, index) => {
-                    let value = choice.value;
-                    if(type === 'json') value = JSON.stringify(value);
-                    if(value === reset) selected = index;
-                });
-                select.selected = selected;
-                const selectedChoice = choices[selected];
-                if(selectedChoice !== undefined) {
-                    if(type === 'json')
-                        Config.set(setting, JSON.stringify(selectedChoice.value), 'string');
-                    else Config.set(setting, selectedChoice.value, type);
-                }
-            });
-
-            selectSignal = select.connect('notify::selected', widget => {
-                const selectedIndex = widget.selected;
-                const selectedChoice = choices[selectedIndex];
-                if(selectedChoice !== undefined) {
-                    row.set_tooltip_text(selectedChoice.text);
-                    select.set_tooltip_text(selectedChoice.text);
-
-                    if(type === 'json')
-                        Config.set(setting, JSON.stringify(selectedChoice.value), 'string');
-                    else Config.set(setting, selectedChoice.value, type);
-                }
-            });
-
-            addChoices(choices);
-        };
-
-        let update;
-        if(Array.isArray(values)) {
-            setupModel(values);
-            update = () => addChoices(values);
-            Config.connect(row, 'changed::' + setting, update);
-        } else {
-            update = () => {
-                values().then(setupModel);
-            };
-            update();
-            Config.connect(row, 'changed::' + setting, update);
-        }
-
         return { update };
     }
 
     public static addComboRow(
         props: RowProps,
-        values: Choice[] | (() => Promise<Choice[]>),
+        choices: Choice[],
         setting: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         type: TypeEnumStr = 'int',
         reset?: string
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
+        const row = PrefsUtils.createRow(props, group);
 
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
-
-        let resetButton: Gtk.Button | undefined;
-        if(reset !== undefined) {
-            resetButton = new Gtk.Button({
-                halign: Gtk.Align.END,
-                valign: Gtk.Align.CENTER,
-                hexpand: false,
-                vexpand: false,
-                iconName: 'edit-undo-symbolic',
-                sensitive: true,
-            });
-            row.add_suffix(resetButton);
-        }
+        const store = new Gtk.ListStore();
+        store.set_column_types([GObject.TYPE_STRING, GObject.TYPE_BOOLEAN]);
+        for(const choice of choices)
+            store.set(store.append(), [0, 1], [choice.text, choice.disabled !== true]);
 
         const select = new Gtk.ComboBox({
             halign: Gtk.Align.END,
             valign: Gtk.Align.CENTER,
             hexpand: false,
             vexpand: false,
+            model: store,
         });
-
-        row.add_suffix(select);
-        //row.activatableWidget = select;
 
         const renderer = new Gtk.CellRendererText();
         select.pack_start(renderer, true);
         select.add_attribute(renderer, 'text', 0);
         select.add_attribute(renderer, 'sensitive', 1);
 
-        let resetSignal: number | undefined;
-        let selectSignal: number | undefined;
+        const showSelected = () => {
+            const index = PrefsUtils.findChoice(
+                choices,
+                PrefsUtils.getSavedValue(setting, type),
+                type
+            );
+            if(select.get_active() !== index) select.set_active(index);
 
-        const addChoices = (choices: Choice[]) => {
-            if(resetSignal !== undefined) {
-                resetButton?.disconnect(resetSignal);
-            }
-            if(selectSignal !== undefined) {
-                select.disconnect(selectSignal);
-            }
-
-            let savedValue: any;
-            switch(type) {
-                case 'boolean':
-                    savedValue = Config.get_boolean(setting);
-                    break;
-                case 'string':
-                    savedValue = Config.get_string(setting);
-                    break;
-                case 'int':
-                    savedValue = Config.get_int(setting);
-                    break;
-                case 'number':
-                    savedValue = Config.get_double(setting);
-                    break;
-                case 'json':
-                    savedValue = Config.get_string(setting);
-                    break;
-                default:
-                    savedValue = Config.get_value(setting);
-                    break;
-            }
-
-            const store = new Gtk.ListStore();
-            store.set_column_types([GObject.TYPE_STRING, GObject.TYPE_BOOLEAN]);
-
-            let selected = -1;
-            choices.forEach((choice, index) => {
-                let value = choice.value;
-                if(type === 'json') value = JSON.stringify(value);
-                if(value === savedValue) selected = index;
-
-                const iter = store.append();
-
-                const text = choice.text;
-                const disabled = choice.disabled !== true;
-                store.set(iter, [0, 1], [text, disabled]);
-            });
-
-            select.set_model(store);
-            select.set_active(selected);
-
-            resetSignal = resetButton?.connect('clicked', () => {
-                for(let index = 0; index < choices.length; index++) {
-                    const choice = choices[index];
-                    let value = choice.value;
-                    if(type === 'json') value = JSON.stringify(value);
-
-                    if(value === reset) {
-                        selected = index;
-                        break;
-                    }
-                }
-                select.set_active(selected);
-                const selectedChoice = choices[selected];
-                if(selectedChoice !== undefined) {
-                    if(type === 'json')
-                        Config.set(setting, JSON.stringify(selectedChoice.value), 'string');
-                    else Config.set(setting, selectedChoice.value, type);
-                }
-            });
-
-            if(choices[selected] && choices[selected].text)
-                select.set_tooltip_text(choices[selected].text);
-
-            selectSignal = select.connect('notify::active', () => {
-                const selectedIndex = select.get_active();
-                const selectedChoice = choices[selectedIndex];
-
-                if(selectedChoice !== undefined) {
-                    row.set_tooltip_text(selectedChoice.text);
-                    if(type === 'json')
-                        Config.set(setting, JSON.stringify(selectedChoice.value), 'string');
-                    else Config.set(setting, selectedChoice.value, type);
-                }
-            });
+            const text = choices[index]?.text ?? '';
+            select.set_tooltip_text(text);
+            row.set_tooltip_text(text);
         };
+        showSelected();
 
-        const update = () => {
-            if(typeof values === 'function') {
-                values().then(addChoices);
-            } else {
-                addChoices(values);
-            }
-        };
-        update();
-        Config.connect(row, 'changed::' + setting, update);
+        select.connect('notify::active', () => {
+            const choice = choices[select.get_active()];
+            if(choice) PrefsUtils.saveChoice(setting, choice, type);
+        });
+        Config.connect(select, 'changed::' + setting, showSelected);
 
-        return { update };
+        if(reset !== undefined) {
+            PrefsUtils.addResetButton(row, () => {
+                const choice = choices[PrefsUtils.findChoice(choices, reset, type)];
+                if(choice) PrefsUtils.saveChoice(setting, choice, type);
+            });
+        }
+
+        row.add_suffix(select);
     }
 
     public static addSpinRow(
         props: RowProps,
         setting: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         adj: AdjustamentProps,
         numeric: boolean = true,
         reset?: number
     ) {
-        const tabs = props.tabs;
-        delete props.tabs;
+        const row = PrefsUtils.createRow(props, group);
 
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const adjustment = new Gtk.Adjustment({
-            lower: adj.min,
-            upper: adj.max,
-            stepIncrement: adj.step ?? 1,
-            pageIncrement: adj.page ?? 10,
-            value: (adj.digits || 0) === 0 ? Config.get_int(setting) : Config.get_double(setting),
-        });
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
+        const digits = adj.digits ?? 0;
+        const type = digits === 0 ? 'int' : 'number';
+        const getValue = () =>
+            digits === 0 ? Config.get_int(setting) : Config.get_double(setting);
 
         const spinButton = new Gtk.SpinButton({
             halign: Gtk.Align.END,
@@ -735,55 +417,44 @@ export default class PrefsUtils {
             hexpand: false,
             vexpand: false,
             xalign: 0.5,
-            adjustment,
-            digits: adj.digits || 0,
+            adjustment: new Gtk.Adjustment({
+                lower: adj.min,
+                upper: adj.max,
+                stepIncrement: adj.step ?? 1,
+                pageIncrement: adj.page ?? 10,
+                value: getValue(),
+            }),
+            digits,
             numeric,
         });
 
-        if(reset !== undefined) {
-            const resetButton = new Gtk.Button({
-                halign: Gtk.Align.END,
-                valign: Gtk.Align.CENTER,
-                hexpand: false,
-                vexpand: false,
-                iconName: 'edit-undo-symbolic',
-                sensitive: true,
-            });
-            row.add_suffix(resetButton);
+        spinButton.connect('notify::value', widget => {
+            if(widget.value !== getValue()) Config.set(setting, widget.value, type);
+        });
+        Config.connect(spinButton, 'changed::' + setting, () => {
+            const value = getValue();
+            if(spinButton.value !== value) spinButton.value = value;
+        });
 
-            resetButton.connect('clicked', () => {
-                Config.set(setting, reset, (adj.digits || 0) === 0 ? 'int' : 'number');
+        if(reset !== undefined) {
+            PrefsUtils.addResetButton(row, () => {
                 spinButton.value = reset;
             });
         }
 
-        spinButton.connect('notify::value', widget => {
-            Config.set(setting, widget.value, (adj.digits || 0) === 0 ? 'int' : 'number');
-        });
         row.add_suffix(spinButton);
         row.activatableWidget = spinButton;
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
     }
 
     public static addFontRow(
         props: RowProps,
         setting: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
+        group: RowContainer,
         reset?: string
     ) {
         if(!Utils.metadata) throw new Error('Metadata not found');
 
-        const tabs = props.tabs;
-        delete props.tabs;
-
-        const iconName = props.iconName;
-        delete props.iconName;
-
-        const row = new Adw.ActionRow(props);
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
-        if(iconName) PrefsUtils.addIcon(row, iconName);
+        const row = PrefsUtils.createRow(props, group);
 
         const fontButton = new Gtk.FontButton({
             modal: true,
@@ -800,114 +471,128 @@ export default class PrefsUtils {
         fontButton.connect('font-set', widget => {
             Config.set(setting, widget.fontDesc.get_family(), 'string');
         });
+        Config.connect(fontButton, 'changed::' + setting, () => {
+            fontButton.font = Config.get_string(setting) || '';
+        });
 
         if(reset !== undefined) {
-            const resetButton = new Gtk.Button({
-                halign: Gtk.Align.END,
-                valign: Gtk.Align.CENTER,
-                hexpand: false,
-                vexpand: false,
-                iconName: 'edit-undo-symbolic',
-                sensitive: true,
-            });
-            resetButton.connect('clicked', () => {
+            PrefsUtils.addResetButton(row, () => {
                 Config.set(setting, reset, 'string');
-                fontButton.font = reset;
             });
-            row.add_suffix(resetButton);
         }
 
         row.add_suffix(fontButton);
         row.activatableWidget = fontButton;
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
     }
 
-    public static addOrderingRows(
-        config: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
-        tabs: number = 0
-    ) {
-        const monitors = Config.get_json(config);
-        for(let index = 0; index < monitors.length; index++) {
-            const item = monitors[index] || '';
-            PrefsUtils.OrderingItem(item, index, monitors.length, config, group, tabs + 1);
+    public static addOrderingRows(config: string, group: RowContainer, tabs: number = 0) {
+        const count = Config.get_json(config).length;
+        for(let index = 0; index < count; index++) {
+            PrefsUtils.addOrderingItem(index, count, config, group, tabs + 1);
         }
     }
 
-    public static OrderingItem(
-        item: string,
+    private static addOrderingItem(
         index: number,
         count: number,
         config: string,
-        group: Adw.PreferencesGroup | Adw.ExpanderRow,
-        tabs: number = 0
+        group: RowContainer,
+        tabs: number
     ) {
-        const row = new Adw.ActionRow({ title: `${index + 1}. ${Utils.capitalize(item, false)}` });
-        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
+        const row = PrefsUtils.createRow({ title: '', tabs }, group);
 
-        let buttonUp;
-        if(index > 0) {
-            buttonUp = new Gtk.Button({ tooltipText: _('Move up') });
-
-            buttonUp.connect('clicked', () => {
-                const list = Config.get_json(config);
-                const removed = list[index];
-                list.splice(index, 1);
-                list.splice(index - 1, 0, removed);
-                Config.set(config, JSON.stringify(list), 'string');
+        const addMoveButton = (offset: number, iconName: string, tooltipText: string) => {
+            const button = new Gtk.Button({
+                child: new Gtk.Image({ iconName, pixelSize: 16 }),
+                marginStart: offset > 0 ? 10 : 0,
+                marginTop: 10,
+                marginBottom: 10,
             });
-        } else {
-            buttonUp = new Gtk.Button({ sensitive: false });
-            buttonUp.set_opacity(0.0);
-        }
+            row.add_suffix(button);
 
-        const upImg = new Gtk.Image({ iconName: 'go-up-symbolic', pixelSize: 16 });
-        buttonUp.set_child(upImg);
-        buttonUp.set_margin_top(10);
-        buttonUp.set_margin_bottom(10);
+            if(index + offset < 0 || index + offset >= count) {
+                button.sensitive = false;
+                button.opacity = 0;
+                return;
+            }
 
-        let buttonDown;
-        if(index < count - 1) {
-            buttonDown = new Gtk.Button({ tooltipText: _('Move down') });
-            buttonDown.connect('clicked', () => {
+            button.tooltipText = tooltipText;
+            button.connect('clicked', () => {
                 const list = Config.get_json(config);
-                const removed = list[index];
-                list.splice(index, 1);
-                list.splice(index + 1, 0, removed);
-                Config.set(config, JSON.stringify(list), 'string');
+                const [removed] = list.splice(index, 1);
+                list.splice(index + offset, 0, removed);
+                Config.set(config, list, 'json');
             });
-        } else {
-            buttonDown = new Gtk.Button({ sensitive: false });
-            buttonDown.set_opacity(0.0);
-        }
+        };
+        addMoveButton(-1, 'go-up-symbolic', _('Move up'));
+        addMoveButton(1, 'go-down-symbolic', _('Move down'));
 
-        const downImg = new Gtk.Image({ iconName: 'go-down-symbolic', pixelSize: 16 });
-        buttonDown.set_child(downImg);
-        buttonDown.set_margin_start(10);
-        buttonDown.set_margin_top(10);
-        buttonDown.set_margin_bottom(10);
-
-        row.add_suffix(buttonUp);
-        row.add_suffix(buttonDown);
-
-        Config.connect(this, 'changed::' + config, () => {
-            const list = Config.get_json(config);
-            const newItem = list[index] || '';
-            row.title = `${index + 1}. ${Utils.capitalize(newItem, false)}`;
-        });
-
-        if((group as any).add) (group as Adw.PreferencesGroup).add(row);
-        else (group as Adw.ExpanderRow).add_row(row);
+        const updateTitle = () => {
+            const item = Config.get_json(config)?.[index] || '';
+            row.title = `${index + 1}. ${Utils.capitalize(item, false)}`;
+        };
+        updateTitle();
+        Config.connect(row, 'changed::' + config, updateTitle);
     }
 
-    private static addIcon(row: Adw.ActionRow | Adw.ExpanderRow, iconName: string) {
-        const icon = new Gtk.Image({
-            iconName,
-            pixelSize: 16,
-            marginEnd: 4,
+    private static createRow(props: RowProps, group: RowContainer): Adw.ActionRow {
+        const { tabs, iconName, ...rowProps } = props;
+        const row = new Adw.ActionRow(rowProps);
+        PrefsUtils.addRow(row, group, tabs, iconName);
+        return row;
+    }
+
+    private static addRow(
+        row: Adw.ActionRow | Adw.ExpanderRow,
+        group: RowContainer,
+        tabs?: number,
+        iconName?: string
+    ) {
+        if(tabs) row.add_prefix(new Gtk.Box({ marginStart: tabs * 20 }));
+        if(iconName) row.add_prefix(new Gtk.Image({ iconName, pixelSize: 16, marginEnd: 4 }));
+
+        if(group instanceof Adw.PreferencesGroup) group.add(row);
+        else group.add_row(row);
+    }
+
+    private static addResetButton(row: Adw.ActionRow, callback: () => void) {
+        const button = new Gtk.Button({
+            halign: Gtk.Align.END,
+            valign: Gtk.Align.CENTER,
+            hexpand: false,
+            vexpand: false,
+            iconName: 'edit-undo-symbolic',
         });
-        row.add_prefix(icon);
+        button.connect('clicked', callback);
+        row.add_suffix(button);
+    }
+
+    private static getSavedValue(setting: string, type: TypeEnumStr): any {
+        switch(type) {
+            case 'boolean':
+                return Config.get_boolean(setting);
+            case 'string':
+            case 'json':
+                return Config.get_string(setting);
+            case 'int':
+                return Config.get_int(setting);
+            case 'number':
+                return Config.get_double(setting);
+            default:
+                return Config.get_value(setting);
+        }
+    }
+
+    /** @param value JSON choices are looked up by their JSON string */
+    private static findChoice(choices: Choice[], value: any, type: TypeEnumStr): number {
+        return choices.findIndex(
+            choice => (type === 'json' ? JSON.stringify(choice.value) : choice.value) === value
+        );
+    }
+
+    private static saveChoice(setting: string, choice: Choice, type: TypeEnumStr) {
+        const isSaved =
+            PrefsUtils.findChoice([choice], PrefsUtils.getSavedValue(setting, type), type) === 0;
+        if(!isSaved) Config.set(setting, choice.value, type);
     }
 }

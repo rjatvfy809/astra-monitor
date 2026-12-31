@@ -126,7 +126,7 @@ export default class Memory {
             'memory-unit',
             group,
             'string',
-            'kB-kiB'
+            'kB-KB'
         );
 
         choicesPanel = [

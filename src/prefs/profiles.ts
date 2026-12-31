@@ -110,8 +110,8 @@ export default class Profiles {
             }
         };
 
-        Config.connect(this, 'changed::profiles', refreshProfiles.bind(this));
-        Config.connect(this, 'changed::current-profile', refreshProfiles.bind(this));
+        Config.connect(this, 'changed::profiles', refreshProfiles);
+        Config.connect(this, 'changed::current-profile', refreshProfiles);
 
         this.addRenameProfile(group);
         this.addResetProfile(group);
@@ -151,7 +151,8 @@ export default class Profiles {
             const currentProfile = Config.get_string('current-profile') || 'default';
             const newProfile = entry.text;
 
-            if(!newProfile || newProfile === currentProfile || !profiles[currentProfile]) return;
+            // A profile with that name must not be overwritten
+            if(!newProfile || profiles[newProfile] || !profiles[currentProfile]) return;
 
             profiles[newProfile] = profiles[currentProfile];
             delete profiles[currentProfile];
@@ -206,7 +207,7 @@ export default class Profiles {
                 newProfile = currentProfile + ` (copy${num++})`;
             }
 
-            if(!newProfile || !profiles[currentProfile]) return;
+            if(!profiles[currentProfile]) return;
             profiles[newProfile] = profiles[currentProfile];
 
             Config.delay();

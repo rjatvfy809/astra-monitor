@@ -55,13 +55,12 @@ export default GObject.registerClass(
         protected memoryBar!: InstanceType<typeof GpuMemoryBars>;
         protected memoryGraph!: InstanceType<typeof GpuMemoryGraph>;
         protected memoryPercentage!: St.Label;
-        protected memoryValue!: St.Label;
 
         protected tooltipMenu!: TooltipMenu;
         protected tooltipItem!: TooltipItem;
 
         constructor() {
-            super('Processor Header');
+            super('GPU Header');
 
             this.buildIcon();
             this.buildActivityBar();
@@ -70,7 +69,6 @@ export default GObject.registerClass(
             this.buildMemoryBar();
             this.buildMemoryGraph();
             this.buildMemoryPercentage();
-            this.buildMemoryValue();
 
             this.addOrReorderIndicators();
 
@@ -116,9 +114,6 @@ export default GObject.registerClass(
                     case 'memory percentage':
                         widget = this.memoryPercentage;
                         break;
-                    case 'memory value':
-                        widget = this.memoryValue;
-                        break;
                 }
 
                 if(widget) {
@@ -159,6 +154,13 @@ export default GObject.registerClass(
                 else this.icon.style = defaultStyle;
             };
 
+            const setAlert = (name: string, active: boolean) => {
+                if(alerts.has(name) === active) return;
+                if(active) alerts.add(name);
+                else alerts.delete(name);
+                updateIconColor();
+            };
+
             const setIconBaseColor = () => {
                 baseColor = Config.get_string('gpu-header-icon-color') || '';
                 updateIconColor();
@@ -193,7 +195,7 @@ export default GObject.registerClass(
                     Config.get_int('gpu-header-activity-percentage-icon-alert-threshold') || 0;
                 const memoryThreshold =
                     Config.get_int('gpu-header-memory-percentage-icon-alert-threshold') || 0;
-                if(activityThreshold === 0 && memoryThreshold) {
+                if(activityThreshold === 0 && memoryThreshold === 0) {
                     if(alerts.size > 0) {
                         alerts.clear();
                         updateIconColor();
@@ -201,44 +203,34 @@ export default GObject.registerClass(
                     return;
                 }
 
-                const mainGpu = Utils.gpuMonitor.getMainGpu();
-                if(!mainGpu) return;
+                const gpuData = this.getMainGpuData(data);
+                if(!gpuData) return;
 
-                if(!data) return;
+                const activity = gpuData.activity?.GFX;
+                if(activityThreshold === 0) setAlert('gpuActivity', false);
+                else if(activity !== undefined)
+                    setAlert('gpuActivity', activity >= activityThreshold);
 
-                const gpuData = data.get(Utils.getPCI(mainGpu));
-                if(!gpuData || !gpuData.activity || gpuData.activity.GFX === undefined) return;
-
-                if(activityThreshold > 0) {
-                    if(gpuData.activity.GFX < activityThreshold) {
-                        if(alerts.has('gpuActivity')) {
-                            alerts.delete('gpuActivity');
-                            updateIconColor();
-                        }
-                    } else {
-                        if(!alerts.has('gpuActivity')) {
-                            alerts.add('gpuActivity');
-                            updateIconColor();
-                        }
-                    }
-                }
-
-                if(memoryThreshold > 0) {
-                    if(gpuData.vram && gpuData.vram.percent !== undefined) {
-                        if(gpuData.vram.percent < memoryThreshold) {
-                            if(alerts.has('gpuMemory')) {
-                                alerts.delete('gpuMemory');
-                                updateIconColor();
-                            }
-                        } else {
-                            if(!alerts.has('gpuMemory')) {
-                                alerts.add('gpuMemory');
-                                updateIconColor();
-                            }
-                        }
-                    }
-                }
+                const memory = gpuData.vram?.percent;
+                if(memoryThreshold === 0) setAlert('gpuMemory', false);
+                else if(memory !== undefined) setAlert('gpuMemory', memory >= memoryThreshold);
             });
+        }
+
+        /** @returns nothing when the update is about the GPUs of another vendor */
+        private getMainGpuData(data?: Map<string, GenericGpuInfo>): GenericGpuInfo | undefined {
+            const mainGpu = Utils.gpuMonitor.getMainGpu();
+            if(!mainGpu) return undefined;
+            return data?.get(Utils.getPCI(mainGpu));
+        }
+
+        /** Samples of the main GPU: each vendor adds its own ones to the history */
+        private getMainGpuHistory(): Map<string, GenericGpuInfo>[] {
+            const usage: Map<string, GenericGpuInfo>[] = Utils.gpuMonitor.getUsageHistory('gpu');
+            const mainGpu = Utils.gpuMonitor.getMainGpu();
+            if(!mainGpu) return usage;
+            const mainPci = Utils.getPCI(mainGpu);
+            return usage.filter(node => node.has(mainPci));
         }
 
         buildActivityBar() {
@@ -254,7 +246,6 @@ export default GObject.registerClass(
                 header: true,
                 mini: true,
                 width: 0.5,
-                //breakdownConfig: 'gpu-header-activity-bar-breakdown'
             });
             Config.bind(
                 'gpu-header-activity-bar',
@@ -270,17 +261,11 @@ export default GObject.registerClass(
             );
         }
 
-        updateActivityBar(data: Map<string, GenericGpuInfo>) {
+        updateActivityBar(data?: Map<string, GenericGpuInfo>) {
             if(!this.visible) return;
             if(!Config.get_boolean('gpu-header-activity-bar')) return;
 
-            const mainGpu = Utils.gpuMonitor.getMainGpu();
-            if(!mainGpu) return;
-
-            if(!data) return;
-
-            const mainPci = `${mainGpu.domain}:${mainGpu.bus}.${mainGpu.slot}`;
-            const gpuData = data.get(mainPci);
+            const gpuData = this.getMainGpuData(data);
             if(!gpuData) return;
 
             if(!gpuData.activity || gpuData.activity.GFX === undefined)
@@ -324,16 +309,7 @@ export default GObject.registerClass(
         updateActivityGraph() {
             if(!this.visible) return;
             if(!Config.get_boolean('gpu-header-activity-graph')) return;
-            let usage: Map<string, GenericGpuInfo>[] = Utils.gpuMonitor.getUsageHistory('gpu');
-
-            const mainGpu = Utils.gpuMonitor.getMainGpu();
-            const monitoredGPUs = Utils.gpuMonitor.getMonitoredGPUs();
-            if(mainGpu && monitoredGPUs && monitoredGPUs.length > 0) {
-                const mainPci = Utils.getPCI(mainGpu);
-                usage = usage.filter(node => node.has(mainPci));
-            }
-
-            this.activityGraph.setUsageHistory(usage);
+            this.activityGraph.setUsageHistory(this.getMainGpuHistory());
         }
 
         buildActivityPercentage() {
@@ -356,26 +332,17 @@ export default GObject.registerClass(
             );
         }
 
-        updateActivityPercentage(data: Map<string, GenericGpuInfo>) {
+        updateActivityPercentage(data?: Map<string, GenericGpuInfo>) {
             if(!this.visible) return;
             if(!Config.get_boolean('gpu-header-activity-percentage')) return;
 
-            const mainGpu = Utils.gpuMonitor.getMainGpu();
-            if(!mainGpu) {
+            if(!Utils.gpuMonitor.getMainGpu()) {
                 this.activityPercentage.text = '-%';
                 return;
             }
 
-            if(!data) {
-                this.activityPercentage.text = '-%';
-                return;
-            }
-
-            const gpuData = data.get(Utils.getPCI(mainGpu));
-            if(!gpuData) {
-                this.activityPercentage.text = '-%';
-                return;
-            }
+            const gpuData = this.getMainGpuData(data);
+            if(!gpuData) return;
 
             if(!gpuData.activity || gpuData.activity.GFX === undefined)
                 this.activityPercentage.text = Utils.zeroStr + '%';
@@ -406,16 +373,11 @@ export default GObject.registerClass(
             Utils.gpuMonitor.listen(this.memoryBar, 'gpuUpdate', this.updateMemoryBar.bind(this));
         }
 
-        updateMemoryBar(data: Map<string, GenericGpuInfo>) {
+        updateMemoryBar(data?: Map<string, GenericGpuInfo>) {
             if(!this.visible) return;
             if(!Config.get_boolean('gpu-header-memory-bar')) return;
 
-            const mainGpu = Utils.gpuMonitor.getMainGpu();
-            if(!mainGpu) return;
-
-            if(!data) return;
-
-            const gpuData = data.get(Utils.getPCI(mainGpu));
+            const gpuData = this.getMainGpuData(data);
             if(!gpuData) return;
 
             if(!gpuData.vram || gpuData.vram.percent === undefined) this.memoryBar.setUsage([]);
@@ -458,16 +420,7 @@ export default GObject.registerClass(
         updateMemoryGraph() {
             if(!this.visible) return;
             if(!Config.get_boolean('gpu-header-memory-graph')) return;
-            let usage: Map<string, GenericGpuInfo>[] = Utils.gpuMonitor.getUsageHistory('gpu');
-
-            const mainGpu = Utils.gpuMonitor.getMainGpu();
-            const monitoredGPUs = Utils.gpuMonitor.getMonitoredGPUs();
-            if(mainGpu && monitoredGPUs && monitoredGPUs.length > 0) {
-                const mainPci = Utils.getPCI(mainGpu);
-                usage = usage.filter(node => node.has(mainPci));
-            }
-
-            this.memoryGraph.setUsageHistory(usage);
+            this.memoryGraph.setUsageHistory(this.getMainGpuHistory());
         }
 
         buildMemoryPercentage() {
@@ -490,36 +443,25 @@ export default GObject.registerClass(
             );
         }
 
-        updateMemoryPercentage(data: Map<string, GenericGpuInfo>) {
+        updateMemoryPercentage(data?: Map<string, GenericGpuInfo>) {
             if(!this.visible) return;
             if(!Config.get_boolean('gpu-header-memory-percentage')) return;
 
-            const mainGpu = Utils.gpuMonitor.getMainGpu();
-            if(!mainGpu) {
+            if(!Utils.gpuMonitor.getMainGpu()) {
                 this.memoryPercentage.text = '-%';
                 return;
             }
 
-            if(!data) {
-                this.memoryPercentage.text = '-%';
-                return;
-            }
-
-            const gpuData = data.get(Utils.getPCI(mainGpu));
-            if(!gpuData) {
-                this.memoryPercentage.text = '-%';
-                return;
-            }
+            const gpuData = this.getMainGpuData(data);
+            if(!gpuData) return;
 
             if(!gpuData.vram || gpuData.vram.percent === undefined)
                 this.memoryPercentage.text = Utils.zeroStr + '%';
             else this.memoryPercentage.text = Math.round(gpuData.vram.percent) + '%';
         }
 
-        buildMemoryValue() {}
-
         update() {
-            const data = Utils.gpuMonitor.getCurrentValue('gpu');
+            const data = this.getMainGpuHistory()[0];
             this.updateActivityBar(data);
             this.updateActivityGraph();
             this.updateActivityPercentage(data);
@@ -562,12 +504,7 @@ export default GObject.registerClass(
 
                     const values: string[] = [];
 
-                    const mainGpu = Utils.gpuMonitor.getMainGpu();
-                    if(!mainGpu) return;
-
-                    if(!data) return;
-
-                    const gpuData = data.get(Utils.getPCI(mainGpu));
+                    const gpuData = this.getMainGpuData(data);
                     if(!gpuData) return;
 
                     if(
@@ -578,7 +515,7 @@ export default GObject.registerClass(
                         values.push('GPU: ' + Math.round(gpuData.activity.GFX) + '%');
                     }
 
-                    let vram = 'VRAM: ';
+                    let vram = '';
                     if(
                         Config.get_boolean('gpu-header-tooltip-memory-percentage') &&
                         gpuData.vram &&
@@ -592,10 +529,10 @@ export default GObject.registerClass(
                         gpuData.vram.used != null
                     ) {
                         const value = Utils.formatBytes(gpuData.vram.used, 'kB-kiB', 3);
-                        if(vram.length > 6) vram += ` (${value})`;
+                        if(vram) vram += ` (${value})`;
                         else vram += value;
                     }
-                    if(vram) values.push(vram);
+                    if(vram) values.push('VRAM: ' + vram);
 
                     if(values.length === 0) values.push('-');
 
@@ -622,16 +559,6 @@ export default GObject.registerClass(
         override destroy() {
             Config.clear(this);
             Utils.gpuMonitor.unlisten(this);
-            Utils.gpuMonitor.unlisten(this.activityBar);
-            Utils.gpuMonitor.unlisten(this.activityGraph);
-            Utils.gpuMonitor.unlisten(this.activityPercentage);
-            Utils.gpuMonitor.unlisten(this.memoryBar);
-            Utils.gpuMonitor.unlisten(this.memoryGraph);
-            Utils.gpuMonitor.unlisten(this.memoryPercentage);
-            Utils.gpuMonitor.unlisten(this.tooltipMenu);
-
-            Config.clear(this.icon);
-
             if(this.icon) {
                 Config.clear(this.icon);
                 Utils.gpuMonitor.unlisten(this.icon);
@@ -672,12 +599,6 @@ export default GObject.registerClass(
                 Utils.gpuMonitor.unlisten(this.memoryPercentage);
                 this.memoryPercentage = undefined as any;
             }
-            if(this.memoryValue) {
-                Config.clear(this.memoryValue);
-                Utils.gpuMonitor.unlisten(this.memoryValue);
-                this.memoryValue = undefined as any;
-            }
-
             if(this.tooltipItem) {
                 Config.clear(this.tooltipItem);
                 Utils.gpuMonitor.unlisten(this.tooltipItem);

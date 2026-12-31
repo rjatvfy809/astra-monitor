@@ -130,7 +130,7 @@ export default GObject.registerClass(
 
         buildIcon() {
             const defaultStyle = 'margin-left:2px;margin-right:4px;';
-            let iconSize = Config.get_int('storage-header-icon-size');
+            let iconSize = Config.get_int('processor-header-icon-size');
             iconSize = Math.max(8, Math.min(30, iconSize));
             this.icon = new St.Icon({
                 fallbackGicon: Utils.getLocalIcon('am-cpu-symbolic'),
@@ -209,7 +209,7 @@ export default GObject.registerClass(
                 }
 
                 const cpuUsage = Utils.processorMonitor.getCurrentValue('cpuUsage');
-                if(!cpuUsage || !cpuUsage.total || isNaN(cpuUsage.total)) return;
+                if(!cpuUsage || isNaN(cpuUsage.total)) return;
 
                 if(cpuUsage.total < threshold) {
                     if(alerts.has('cpuUsage')) {
@@ -376,7 +376,7 @@ export default GObject.registerClass(
 
             const updateFrequencyMode = () => {
                 let frequencyMode = Config.get_string('processor-header-frequency-mode');
-                if(frequencyMode && !['average', 'max'].includes(frequencyMode)) {
+                if(!frequencyMode || !['average', 'max'].includes(frequencyMode)) {
                     frequencyMode = 'average';
                 }
                 this.frequencyMode = frequencyMode as 'average' | 'max';
@@ -460,6 +460,7 @@ export default GObject.registerClass(
 
             this.updateGraph();
             this.updatePercentage();
+            this.updateFrequency();
         }
 
         createTooltip() {

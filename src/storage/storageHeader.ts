@@ -188,6 +188,13 @@ export default GObject.registerClass(
                 else this.icon.style = defaultStyle;
             };
 
+            const setAlert = (name: string, active: boolean) => {
+                if(alerts.has(name) === active) return;
+                if(active) alerts.add(name);
+                else alerts.delete(name);
+                updateIconColor();
+            };
+
             const setIconBaseColor = () => {
                 baseColor = Config.get_string('storage-header-icon-color') || '';
                 updateIconColor();
@@ -241,35 +248,17 @@ export default GObject.registerClass(
                 }
 
                 const usage = Utils.storageMonitor.getCurrentValue('storageUsage');
-                if(!usage || !usage.usePercentage || isNaN(usage.usePercentage)) return;
+                if(!usage || usage.usePercentage === undefined || isNaN(usage.usePercentage))
+                    return;
 
-                if(percentageThreshold > 0) {
-                    if(usage.usePercentage < percentageThreshold) {
-                        if(alerts.has('storageUsage')) {
-                            alerts.delete('storageUsage');
-                            updateIconColor();
-                        }
-                    } else {
-                        if(!alerts.has('storageUsage')) {
-                            alerts.add('storageUsage');
-                            updateIconColor();
-                        }
-                    }
-                }
-
-                if(freeThreshold > 0) {
-                    if(usage.free >= freeThreshold * 1000 * 1000) {
-                        if(alerts.has('storageFree')) {
-                            alerts.delete('storageFree');
-                            updateIconColor();
-                        }
-                    } else {
-                        if(!alerts.has('storageFree')) {
-                            alerts.add('storageFree');
-                            updateIconColor();
-                        }
-                    }
-                }
+                setAlert(
+                    'storageUsage',
+                    percentageThreshold > 0 && usage.usePercentage >= percentageThreshold
+                );
+                setAlert(
+                    'storageFree',
+                    freeThreshold > 0 && usage.free < freeThreshold * 1000 * 1000
+                );
             });
         }
 

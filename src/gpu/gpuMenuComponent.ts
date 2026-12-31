@@ -43,33 +43,24 @@ type InfoPopup = MenuBase & {
     updateData: (data: GenericGpuInfo) => void;
 };
 
+type DisplayKey =
+    | 'productCode'
+    | 'serialNumber'
+    | 'manufacturerDate'
+    | 'edidVersion'
+    | 'displaySize'
+    | 'nativeResolution'
+    | 'refreshRate'
+    | 'displayGamma'
+    | 'displayType'
+    | 'capabilities';
+
 type DisplaysPopup = MenuBase & {
-    gpuInfo: GpuInfo;
     displayContainers: {
         container: InstanceType<typeof Grid>;
         label: St.Label;
-
         status: St.Label;
-        productCodeLabel: St.Label;
-        productCodeValue: St.Label;
-        serialNumberLabel: St.Label;
-        serialNumberValue: St.Label;
-        manufacturerDateLabel: St.Label;
-        manufacturerDateValue: St.Label;
-        edidVersionLabel: St.Label;
-        edidVersionValue: St.Label;
-        displaySizeLabel: St.Label;
-        displaySizeValue: St.Label;
-        nativeResolutionLabel: St.Label;
-        nativeResolutionValue: St.Label;
-        refreshRateLabel: St.Label;
-        refreshRateValue: St.Label;
-        displayGammaLabel: St.Label;
-        displayGammaValue: St.Label;
-        displayTypeLabel: St.Label;
-        displayTypeValue: St.Label;
-        capabilitiesLabel: St.Label;
-        capabilitiesValue: St.Label;
+        rows: Record<DisplayKey, { label: St.Label; value: St.Label }>;
     }[];
     updateData: (data: DisplayData[]) => void;
 };
@@ -149,9 +140,26 @@ type Section = {
     };
 };
 
+const VENDOR_SPLIT_CHARACTERS = [
+    ' ',
+    '-',
+    '_',
+    '(',
+    ')',
+    '[',
+    ']',
+    '{',
+    '}',
+    ':',
+    ';',
+    ',',
+    '.',
+    '?',
+    '!',
+];
+
 export default class GpuMenuComponent {
     private shown: boolean = false;
-    private lastData: Map<string, GenericGpuInfo> | undefined;
 
     private parent: InstanceType<typeof MenuBase>;
     private title: St.Label | undefined;
@@ -182,11 +190,6 @@ export default class GpuMenuComponent {
     private init() {
         if(this.title) {
             this.title.text = _('GPU');
-
-            Config.connect(this.title, 'changed::gpu-data', () => {
-                const gpu = Utils.gpuMonitor.getMonitoredGPUs();
-                if(this.title) this.title.visible = !!gpu;
-            });
         }
 
         this.container = new Grid({ numCols: 2, styleClass: 'astra-monitor-menu-subgrid' });
@@ -662,6 +665,7 @@ export default class GpuMenuComponent {
         updateMonitoredGPUs();
 
         Config.connect(this, 'changed::gpu-data', updateMonitoredGPUs);
+        Config.connect(this, 'changed::theme-style', updateMonitoredGPUs);
         return section;
     }
 
@@ -688,25 +692,7 @@ export default class GpuMenuComponent {
 
         let vendor = gpuInfo.vendor;
         if(vendor.length > 50) {
-            const splitCharacters = [
-                ' ',
-                '-',
-                '_',
-                '(',
-                ')',
-                '[',
-                ']',
-                '{',
-                '}',
-                ':',
-                ';',
-                ',',
-                '.',
-                '?',
-                '!',
-                ' ',
-            ];
-            const lines = Utils.splitStringByLength(vendor, 50, splitCharacters, 15);
+            const lines = Utils.splitStringByLength(vendor, 50, VENDOR_SPLIT_CHARACTERS, 15);
             vendor = lines.join('\n');
         }
         popup.addToMenu(
@@ -724,25 +710,7 @@ export default class GpuMenuComponent {
 
         let model = gpuInfo.model;
         if(model.length > 50) {
-            const splitCharacters = [
-                ' ',
-                '-',
-                '_',
-                '(',
-                ')',
-                '[',
-                ']',
-                '{',
-                '}',
-                ':',
-                ';',
-                ',',
-                '.',
-                '?',
-                '!',
-                ' ',
-            ];
-            const lines = Utils.splitStringByLength(model, 50, splitCharacters, 15);
+            const lines = Utils.splitStringByLength(model, 50, VENDOR_SPLIT_CHARACTERS, 15);
             model = lines.join('\n');
         }
         popup.addToMenu(
@@ -929,6 +897,8 @@ export default class GpuMenuComponent {
                 xExpand: true,
                 xAlign: Clutter.ActorAlign.FILL,
             });
+            // Shown once the displays are known
+            displayContainer.hide();
             const displayLabel = new St.Label({
                 text: '',
                 xAlign: Clutter.ActorAlign.CENTER,
@@ -961,221 +931,64 @@ export default class GpuMenuComponent {
             });
             displayContainer.addToGrid(statusValue);
 
-            const productCodeLabel = new St.Label({
-                text: _('Product Code'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(productCodeLabel);
-
-            const productCodeValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(productCodeValue);
-
-            const serialNumberLabel = new St.Label({
-                text: _('Serial Number'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(serialNumberLabel);
-
-            const serialNumberValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(serialNumberValue);
-
-            const manufacturerDateLabel = new St.Label({
-                text: _('Manufacturer Date'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(manufacturerDateLabel);
-
-            const manufacturerDateValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(manufacturerDateValue);
-
-            const edidVersionLabel = new St.Label({
-                text: _('EDID Version'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(edidVersionLabel);
-
-            const edidVersionValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(edidVersionValue);
-
-            const displaySizeLabel = new St.Label({
-                text: _('Display Size'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(displaySizeLabel);
-
-            const displaySizeValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(displaySizeValue);
-
-            const nativeResolutionLabel = new St.Label({
-                text: _('Native Resolution'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(nativeResolutionLabel);
-
-            const nativeResolutionValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(nativeResolutionValue);
-
-            const refreshRateLabel = new St.Label({
-                text: _('Refresh Rate'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(refreshRateLabel);
-
-            const refreshRateValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(refreshRateValue);
-
-            const displayGammaLabel = new St.Label({
-                text: _('Display Gamma'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(displayGammaLabel);
-
-            const displayGammaValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(displayGammaValue);
-
-            const displayTypeLabel = new St.Label({
-                text: _('Display Type'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(displayTypeLabel);
-
-            const displayTypeValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(displayTypeValue);
-
-            const capabilitiesLabel = new St.Label({
-                text: _('Capabilities'),
-                styleClass: 'astra-monitor-menu-sub-key',
-                xExpand: true,
-            });
-            displayContainer.addToGrid(capabilitiesLabel);
-
-            const capabilitiesValue = new St.Label({
-                text: '',
-                styleClass: 'astra-monitor-menu-sub-value',
-                xExpand: true,
-                style: 'max-width:250px;',
-            });
-            capabilitiesValue.clutterText.set_line_wrap(true);
-            capabilitiesValue.clutterText.set_line_wrap_mode(Pango.WrapMode.WORD);
-            displayContainer.addToGrid(capabilitiesValue);
+            const addRow = (text: string, params: Partial<St.Label.ConstructorProps> = {}) => {
+                const label = new St.Label({
+                    text,
+                    styleClass: 'astra-monitor-menu-sub-key',
+                    xExpand: true,
+                });
+                displayContainer.addToGrid(label);
+                const value = new St.Label({
+                    text: '',
+                    styleClass: 'astra-monitor-menu-sub-value',
+                    xExpand: true,
+                    ...params,
+                });
+                displayContainer.addToGrid(value);
+                return { label, value };
+            };
+            const rows = {
+                productCode: addRow(_('Product Code')),
+                serialNumber: addRow(_('Serial Number')),
+                manufacturerDate: addRow(_('Manufacturer Date')),
+                edidVersion: addRow(_('EDID Version')),
+                displaySize: addRow(_('Display Size')),
+                nativeResolution: addRow(_('Native Resolution')),
+                refreshRate: addRow(_('Refresh Rate')),
+                displayGamma: addRow(_('Display Gamma')),
+                displayType: addRow(_('Display Type')),
+                capabilities: addRow(_('Capabilities'), { style: 'max-width:250px;' }),
+            };
+            rows.capabilities.value.clutterText.set_line_wrap(true);
+            rows.capabilities.value.clutterText.set_line_wrap_mode(Pango.WrapMode.WORD);
 
             popup.displayContainers.push({
                 container: displayContainer,
                 label: displayLabel,
                 status: statusValue,
-                productCodeLabel: productCodeLabel,
-                productCodeValue: productCodeValue,
-                serialNumberLabel: serialNumberLabel,
-                serialNumberValue: serialNumberValue,
-                manufacturerDateLabel: manufacturerDateLabel,
-                manufacturerDateValue: manufacturerDateValue,
-                edidVersionLabel: edidVersionLabel,
-                edidVersionValue: edidVersionValue,
-                displaySizeLabel: displaySizeLabel,
-                displaySizeValue: displaySizeValue,
-                nativeResolutionLabel: nativeResolutionLabel,
-                nativeResolutionValue: nativeResolutionValue,
-                refreshRateLabel: refreshRateLabel,
-                refreshRateValue: refreshRateValue,
-                displayGammaLabel: displayGammaLabel,
-                displayGammaValue: displayGammaValue,
-                displayTypeLabel: displayTypeLabel,
-                displayTypeValue: displayTypeValue,
-                capabilitiesLabel: capabilitiesLabel,
-                capabilitiesValue: capabilitiesValue,
+                rows,
             });
         }
 
         const uuid = Utils.getGpuUUID(gpuInfo);
 
         popup.updateData = (data: DisplayData[]) => {
-            if(data.length > 0) noDisplaysLabel.hide();
-            else noDisplaysLabel.show();
+            const displaysData = data.filter(d => d.uuid === uuid);
+            noDisplaysLabel.visible = displaysData.length === 0;
 
-            const displaysData = data.filter(
-                d =>
-                    d.uuid === uuid &&
-                    d.connector &&
-                    !d.connector.toLowerCase().includes('writeback')
-            );
             for(let i = 0; i < popup.displayContainers.length; i++) {
                 const displayContainer = popup.displayContainers[i];
                 const displayData = displaysData[i];
 
-                displayContainer.container.show();
-
-                if(!displayData) {
-                    displayContainer.container.hide();
-                    continue;
-                }
+                displayContainer.container.visible = !!displayData;
+                if(!displayData) continue;
 
                 // LABEL
-                let labelText = '';
-                if(displayData.edid?.modelName) {
-                    labelText = displayData.edid.modelName;
-                } else if(displayData.edid?.eisaInfo && displayData.edid.eisaInfo.name) {
-                    labelText = displayData.edid.eisaInfo.name;
-                }
-
-                if(displayData.connector) {
-                    if(labelText) {
-                        labelText += ` [<b><span color='grey'>${displayData.connector}</span></b>]`;
-                    } else {
-                        labelText = `[<b><span color='grey'>${displayData.connector}</span></b>]`;
-                    }
-                }
-
-                if(!labelText) {
-                    displayContainer.container.hide();
-                    continue;
-                }
-
-                displayContainer.label.clutterText.set_markup(labelText);
+                const connector = `[<b><span color='grey'>${displayData.connector}</span></b>]`;
+                const name = displayData.edid?.modelName || displayData.edid?.manufacturer;
+                displayContainer.label.clutterText.set_markup(
+                    name ? `${GLib.markup_escape_text(name, -1)} ${connector}` : connector
+                );
                 displayContainer.status.text = Utils.capitalize(displayData.status);
 
                 if(displayData.enabled) {
@@ -1184,271 +997,92 @@ export default class GpuMenuComponent {
                     displayContainer.status.text += ' - ' + _('Disabled');
                 }
 
-                if(displayData.status === 'disconnected') {
-                    displayContainer.productCodeLabel.hide();
-                    displayContainer.productCodeValue.hide();
-                    displayContainer.serialNumberLabel.hide();
-                    displayContainer.serialNumberValue.hide();
-                    displayContainer.manufacturerDateLabel.hide();
-                    displayContainer.manufacturerDateValue.hide();
-                    displayContainer.edidVersionLabel.hide();
-                    displayContainer.edidVersionValue.hide();
-                    displayContainer.displaySizeLabel.hide();
-                    displayContainer.displaySizeValue.hide();
-                    displayContainer.nativeResolutionLabel.hide();
-                    displayContainer.nativeResolutionValue.hide();
-                    displayContainer.refreshRateLabel.hide();
-                    displayContainer.refreshRateValue.hide();
-                    displayContainer.displayGammaLabel.hide();
-                    displayContainer.displayGammaValue.hide();
-                    displayContainer.displayTypeLabel.hide();
-                    displayContainer.displayTypeValue.hide();
-                    displayContainer.capabilitiesLabel.hide();
-                    displayContainer.capabilitiesValue.hide();
-                    continue;
+                const rows = displayContainer.rows;
+                const texts = this.getDisplayTexts(displayData);
+                for(const key of Object.keys(rows) as DisplayKey[]) {
+                    const text = texts[key];
+                    rows[key].value.text = text ?? '';
+                    rows[key].label.visible = !!text;
+                    rows[key].value.visible = !!text;
                 }
-
-                // PRODUCT CODE
-                if(displayData.edid?.productCode) {
-                    displayContainer.productCodeValue.text =
-                        '0x' + displayData.edid.productCode?.toString(16).toUpperCase() || '';
-                    displayContainer.productCodeLabel.show();
-                    displayContainer.productCodeValue.show();
-                } else {
-                    displayContainer.productCodeLabel.hide();
-                    displayContainer.productCodeValue.hide();
-                }
-
-                // SERIAL NUMBER
-                if(displayData.edid?.serialNumber) {
-                    if(typeof displayData.edid.serialNumber === 'number') {
-                        displayContainer.serialNumberValue.text =
-                            '0x' + displayData.edid.serialNumber.toString(16).toUpperCase();
-                    } else {
-                        displayContainer.serialNumberValue.text =
-                            displayData.edid.serialNumber?.toString() || '';
-                    }
-                    displayContainer.serialNumberLabel.show();
-                    displayContainer.serialNumberValue.show();
-                } else {
-                    displayContainer.serialNumberLabel.hide();
-                    displayContainer.serialNumberValue.hide();
-                }
-
-                // MANUFACTURER DATE
-                if(displayData.edid?.manufactureDate) {
-                    displayContainer.manufacturerDateValue.text = displayData.edid.manufactureDate;
-                    displayContainer.manufacturerDateLabel.show();
-                    displayContainer.manufacturerDateValue.show();
-                } else {
-                    displayContainer.manufacturerDateLabel.hide();
-                    displayContainer.manufacturerDateValue.hide();
-                }
-
-                // EDID VERSION
-                if(displayData.edid?.edidVersion) {
-                    displayContainer.edidVersionValue.text = displayData.edid.edidVersion;
-                    displayContainer.edidVersionLabel.show();
-                    displayContainer.edidVersionValue.show();
-                } else {
-                    displayContainer.edidVersionLabel.hide();
-                    displayContainer.edidVersionValue.hide();
-                }
-
-                // DISPLAY SIZE
-                if(displayData.edid?.bdp?.maxHorImgSize && displayData.edid?.bdp?.maxVertImgSize) {
-                    const width = displayData.edid.bdp.maxHorImgSize;
-                    const height = displayData.edid.bdp.maxVertImgSize;
-                    const inches = Math.sqrt(Math.pow(width, 2) + Math.pow(height, 2)) / 2.54;
-
-                    displayContainer.displaySizeValue.text = `${inches.toFixed(1)}" - ${width}cm x ${height}cm`;
-                    displayContainer.displaySizeLabel.show();
-                    displayContainer.displaySizeValue.show();
-                } else {
-                    displayContainer.displaySizeLabel.hide();
-                    displayContainer.displaySizeValue.hide();
-                }
-
-                if(
-                    displayData.edid?.dtds &&
-                    displayData.edid?.dtds.length > 0 &&
-                    displayData.edid?.dtds[0].horActivePixels &&
-                    displayData.edid?.dtds[0].vertActivePixels
-                ) {
-                    const resolutions = new Set<string>();
-
-                    for(const dtd of displayData.edid.dtds) {
-                        resolutions.add(dtd.horActivePixels + ' x ' + dtd.vertActivePixels);
-                    }
-
-                    displayContainer.nativeResolutionValue.text =
-                        Array.from(resolutions).join(', ');
-                    displayContainer.nativeResolutionValue.show();
-
-                    if(resolutions.size > 1) {
-                        displayContainer.nativeResolutionLabel.text = _('Native Resolutions');
-                    } else {
-                        displayContainer.nativeResolutionLabel.text = _('Native Resolution');
-                    }
-                    displayContainer.nativeResolutionLabel.show();
-                } else {
-                    displayContainer.nativeResolutionLabel.hide();
-                    displayContainer.nativeResolutionValue.hide();
-                }
-
-                // REFRESH RATE
-                if(
-                    displayData.edid?.standardDisplayModes &&
-                    displayData.edid?.standardDisplayModes.length > 0
-                ) {
-                    const refreshRates = new Set<number>();
-                    for(const mode of displayData.edid.standardDisplayModes) {
-                        refreshRates.add(mode.vertFreq);
-                    }
-                    displayContainer.refreshRateValue.text = Array.from(refreshRates).join(', ');
-
-                    if(refreshRates.size > 1) {
-                        displayContainer.refreshRateLabel.text = _('Refresh Rates');
-                    } else {
-                        displayContainer.refreshRateLabel.text = _('Refresh Rate');
-                    }
-                    displayContainer.refreshRateLabel.show();
-                    displayContainer.refreshRateValue.show();
-                } else {
-                    displayContainer.refreshRateLabel.hide();
-                    displayContainer.refreshRateValue.hide();
-                }
-
-                // DISPLAY GAMMA
-                if(displayData.edid?.bdp?.displayGamma) {
-                    displayContainer.displayGammaValue.text =
-                        displayData.edid.bdp.displayGamma.toFixed(1);
-                    displayContainer.displayGammaLabel.show();
-                    displayContainer.displayGammaValue.show();
-                } else {
-                    displayContainer.displayGammaLabel.hide();
-                    displayContainer.displayGammaValue.hide();
-                }
-
-                // DISPLAY TYPE
-                if(displayData.edid?.bdp?.displayType) {
-                    displayContainer.displayTypeLabel.show();
-                    displayContainer.displayTypeValue.show();
-
-                    if(displayData.edid?.bdp?.digitalInput) {
-                        switch(displayData.edid?.bdp?.displayType) {
-                            case 0:
-                                displayContainer.displayTypeValue.text = _('RGB 4:4:4');
-                                break;
-                            case 1:
-                                displayContainer.displayTypeValue.text =
-                                    _('RGB 4:4:4 + YCrCb 4:4:4');
-                                break;
-                            case 2:
-                                displayContainer.displayTypeValue.text =
-                                    _('RGB 4:4:4 + YCrCb 4:2:2');
-                                break;
-                            case 3:
-                                displayContainer.displayTypeValue.text = _(
-                                    'RGB 4:4:4 + YCrCb 4:4:4 + YCrCb 4:2:2'
-                                );
-                                break;
-                        }
-                    } else {
-                        switch(displayData.edid.bdp.displayType) {
-                            case 0:
-                                displayContainer.displayTypeValue.text =
-                                    _('Monochrome or Grayscale');
-                                break;
-                            case 1:
-                                displayContainer.displayTypeValue.text = _('RGB color');
-                                break;
-                            case 2:
-                                displayContainer.displayTypeValue.text = _('Non-RGB color');
-                                break;
-                            case 3:
-                                displayContainer.displayTypeLabel.hide();
-                                displayContainer.displayTypeValue.hide();
-                                break;
-                        }
-                    }
-                } else {
-                    displayContainer.displayTypeLabel.hide();
-                    displayContainer.displayTypeValue.hide();
-                }
-
-                // CAPABILITIES
-                const capabilities = [];
-
-                if(displayData.edid?.bdp?.digitalInput) {
-                    capabilities.push(_('Digital Input'));
-                    if(displayData.edid?.bdp?.vesaDfpCompatible) {
-                        capabilities.push(_('VESA DFP'));
-                    }
-                } else {
-                    if(displayData.edid?.bdp?.whiteSyncLevels) {
-                        capabilities.push(
-                            _('White Sync Levels: ' + displayData.edid?.bdp?.whiteSyncLevels)
-                        );
-                    }
-
-                    if(displayData.edid?.bdp?.blankToBlack) {
-                        capabilities.push(_('Blank to Black'));
-                    }
-
-                    if(displayData.edid?.bdp?.separateSyncSupported) {
-                        capabilities.push(_('Separate Sync'));
-                    }
-
-                    if(displayData.edid?.bdp?.compositeSyncSupported) {
-                        capabilities.push(_('Composite Sync'));
-                    }
-
-                    if(displayData.edid?.bdp?.synOnGreen) {
-                        capabilities.push(_('Sync on Green'));
-                    }
-
-                    if(displayData.edid?.bdp?.vsyncSerrated) {
-                        capabilities.push(_('VSync Serrated'));
-                    }
-                }
-
-                if(displayData.edid?.bdp?.dpmsStandby) {
-                    capabilities.push(_('DPMS Standby'));
-                }
-
-                if(displayData.edid?.bdp?.dpmsSuspend) {
-                    capabilities.push(_('DPMS Suspend'));
-                }
-
-                if(displayData.edid?.bdp?.dpmsActiveOff) {
-                    capabilities.push(_('DPMS Active Off'));
-                }
-
-                if(displayData.edid?.bdp?.standardSRgb) {
-                    capabilities.push(_('Standard sRGB'));
-                }
-
-                if(displayData.edid?.bdp?.preferredTiming) {
-                    capabilities.push(_('Preferred Timing'));
-                }
-
-                if(displayData.edid?.bdp?.gtfSupported) {
-                    capabilities.push(_('GTF Supported'));
-                }
-
-                if(capabilities.length > 0) {
-                    displayContainer.capabilitiesLabel.show();
-                    displayContainer.capabilitiesValue.show();
-                    displayContainer.capabilitiesValue.text = capabilities.join(', ');
-                } else {
-                    displayContainer.capabilitiesLabel.hide();
-                    displayContainer.capabilitiesValue.hide();
-                }
+                rows.nativeResolution.label.text = texts.nativeResolution?.includes(',')
+                    ? _('Native Resolutions')
+                    : _('Native Resolution');
+                rows.refreshRate.label.text = texts.refreshRate?.includes(',')
+                    ? _('Refresh Rates')
+                    : _('Refresh Rate');
             }
         };
 
         return popup;
+    }
+
+    private getDisplayTexts(display: DisplayData): Partial<Record<DisplayKey, string>> {
+        const edid = display.edid;
+        if(display.status === 'disconnected' || !edid) return {};
+
+        const toHex = (value: number) => '0x' + value.toString(16).toUpperCase();
+        const bdp = edid.bdp;
+        const texts: Partial<Record<DisplayKey, string>> = {
+            manufacturerDate: edid.manufactureDate,
+            edidVersion: edid.edidVersion,
+        };
+
+        if(edid.productCode) texts.productCode = toHex(edid.productCode);
+        if(edid.serialNumber) {
+            texts.serialNumber =
+                typeof edid.serialNumber === 'number'
+                    ? toHex(edid.serialNumber)
+                    : `${edid.serialNumber}`;
+        }
+
+        const resolutions = edid.timings.map(({ width, height }) => `${width} x ${height}`);
+        texts.nativeResolution = Array.from(new Set(resolutions)).join(', ');
+
+        const refreshRates = [
+            ...edid.timings.map(timing => Math.round(timing.refreshRate)),
+            ...edid.standardRefreshRates,
+        ];
+        texts.refreshRate = Array.from(new Set(refreshRates)).join(', ');
+
+        if(bdp.maxHorImgSize && bdp.maxVertImgSize) {
+            const inches = Math.hypot(bdp.maxHorImgSize, bdp.maxVertImgSize) / 2.54;
+            texts.displaySize = `${inches.toFixed(1)}" - ${bdp.maxHorImgSize}cm x ${bdp.maxVertImgSize}cm`;
+        }
+        if(bdp.displayGamma) texts.displayGamma = bdp.displayGamma.toFixed(1);
+
+        const displayTypes = bdp.digitalInput
+            ? [
+                  _('RGB 4:4:4'),
+                  _('RGB 4:4:4 + YCrCb 4:4:4'),
+                  _('RGB 4:4:4 + YCrCb 4:2:2'),
+                  _('RGB 4:4:4 + YCrCb 4:4:4 + YCrCb 4:2:2'),
+              ]
+            : [_('Monochrome or Grayscale'), _('RGB color'), _('Non-RGB color')];
+        texts.displayType = displayTypes[bdp.displayType];
+
+        const capabilities: string[] = [];
+        if(bdp.digitalInput) {
+            capabilities.push(_('Digital Input'));
+            if(bdp.vesaDfpCompatible) capabilities.push(_('VESA DFP'));
+        } else {
+            if(bdp.whiteSyncLevels)
+                capabilities.push(_('White Sync Levels: ') + bdp.whiteSyncLevels);
+            if(bdp.blankToBlack) capabilities.push(_('Blank to Black'));
+            if(bdp.separateSyncSupported) capabilities.push(_('Separate Sync'));
+            if(bdp.compositeSyncSupported) capabilities.push(_('Composite Sync'));
+            if(bdp.syncOnGreen) capabilities.push(_('Sync on Green'));
+            if(bdp.vsyncSerrated) capabilities.push(_('VSync Serrated'));
+        }
+        if(bdp.dpmsStandby) capabilities.push(_('DPMS Standby'));
+        if(bdp.dpmsSuspend) capabilities.push(_('DPMS Suspend'));
+        if(bdp.dpmsActiveOff) capabilities.push(_('DPMS Active Off'));
+        if(bdp.standardSRgb) capabilities.push(_('Standard sRGB'));
+        if(bdp.preferredTiming) capabilities.push(_('Preferred Timing'));
+        if(bdp.gtfSupported) capabilities.push(_('GTF Supported'));
+        texts.capabilities = capabilities.join(', ');
+
+        return texts;
     }
 
     private createActivityPopup(sourceActor: St.Widget, _gpuInfo: GpuInfo): ActivityPopup {
@@ -1458,14 +1092,16 @@ export default class GpuMenuComponent {
 
         for(let i = 0; i < 20; i++) {
             const title = new St.Label({
-                text: 'Test',
+                text: '',
                 styleClass: 'astra-monitor-menu-header-small',
+                visible: false,
             });
             popup.addToMenu(title, 2);
 
             const grid = new Grid({
                 styleClass: 'astra-monitor-menu-subgrid',
             });
+            grid.hide();
 
             const bar = new GpuActivityBars({
                 numBars: 1,
@@ -1516,14 +1152,16 @@ export default class GpuMenuComponent {
 
         for(let i = 0; i < 10; i++) {
             const title = new St.Label({
-                text: 'Test',
+                text: '',
                 styleClass: 'astra-monitor-menu-header-small',
+                visible: false,
             });
             popup.addToMenu(title, 2);
 
             const grid = new Grid({
                 styleClass: 'astra-monitor-menu-subgrid',
             });
+            grid.hide();
 
             const bar = new GpuActivityBars({
                 numBars: 1,
@@ -1661,7 +1299,7 @@ export default class GpuMenuComponent {
         }
 
         // Processes
-        for(let i = 0; i < 10; i++) {
+        for(let i = 0; i < numProcesses; i++) {
             const values = [];
             for(let n = 0; n < numValues; n++) {
                 const style =
@@ -1673,6 +1311,7 @@ export default class GpuMenuComponent {
                     styleClass: style,
                     xExpand: true,
                     yAlign: Clutter.ActorAlign.CENTER,
+                    visible: false,
                 });
                 grid.addToGrid(lbl);
                 values.push(lbl);
@@ -1751,6 +1390,7 @@ export default class GpuMenuComponent {
                 text: '',
                 styleClass: 'astra-monitor-menu-sensors-category',
                 xExpand: true,
+                visible: false,
             });
             if(i > 0) grid.newLine();
             grid.addToGrid(categoryLabel, 3);
@@ -1761,6 +1401,7 @@ export default class GpuMenuComponent {
                 const icon = new St.Icon({
                     styleClass: 'astra-monitor-menu-sensors-icon',
                     contentGravity: Clutter.ContentGravity.CENTER,
+                    visible: false,
                 });
                 grid.addToGrid(icon);
 
@@ -1769,6 +1410,7 @@ export default class GpuMenuComponent {
                     text: '',
                     styleClass: 'astra-monitor-menu-sensors-label',
                     xExpand: true,
+                    visible: false,
                 });
                 grid.addToGrid(label);
 
@@ -1777,6 +1419,7 @@ export default class GpuMenuComponent {
                     text: '-',
                     styleClass: 'astra-monitor-menu-sensors-key',
                     xExpand: true,
+                    visible: false,
                 });
                 grid.addToGrid(value);
                 values.push({ icon, label, value });
@@ -1819,21 +1462,7 @@ export default class GpuMenuComponent {
 
                         sensor.label.text = sensorData.name;
 
-                        let unit = sensorData.unit;
-                        if(unit === 'C') unit = '°C';
-
-                        let value = sensorData.value;
-                        if(
-                            unit === '°C' &&
-                            typeof value === 'number' &&
-                            Config.get_string('sensors-temperature-unit') === 'fahrenheit'
-                        ) {
-                            value = Utils.celsiusToFahrenheit(value as number);
-                            unit = '°F';
-                        }
-
-                        unit = unit === '' ? '' : ' ' + unit;
-                        sensor.value.text = value + unit;
+                        sensor.value.text = this.formatSensor(sensorData);
                     } else {
                         sensor.icon.hide();
                         sensor.label.hide();
@@ -1846,16 +1475,25 @@ export default class GpuMenuComponent {
         return popup;
     }
 
-    public update(data?: Map<string, GenericGpuInfo>) {
-        if(!this.container) return;
-        if(!data) return;
+    private formatSensor(sensor: { value: number | string; unit: string }): string {
+        let { value, unit } = sensor;
+        if(unit === 'C') unit = '°C';
 
-        if(!this.shown) {
-            this.lastData = data;
-            return;
+        if(
+            unit === '°C' &&
+            typeof value === 'number' &&
+            Config.get_string('sensors-temperature-unit') === 'fahrenheit'
+        ) {
+            value = Math.round(Utils.celsiusToFahrenheit(value) * 10) / 10;
+            unit = '°F';
         }
+        return unit ? `${value} ${unit}` : `${value}`;
+    }
 
-        this.loadingIcon?.hide();
+    public update(data?: Map<string, GenericGpuInfo>) {
+        if(!this.container || !this.shown || !data) return;
+
+        this.clear();
 
         for(const section of this.sections) {
             const gpuData: GenericGpuInfo | undefined = data.get(section.uuid);
@@ -1957,21 +1595,7 @@ export default class GpuMenuComponent {
 
                     sensor.label.text = sensorData.name;
 
-                    let unit = sensorData.unit;
-                    if(unit === 'C') unit = '°C';
-
-                    let value = sensorData.value;
-                    if(
-                        unit === '°C' &&
-                        typeof value === 'number' &&
-                        Config.get_string('sensors-temperature-unit') === 'fahrenheit'
-                    ) {
-                        value = Utils.celsiusToFahrenheit(value as number);
-                        unit = '°F';
-                    }
-
-                    unit = unit === '' ? '' : ' ' + unit;
-                    sensor.value.text = value + unit;
+                    sensor.value.text = this.formatSensor(sensorData);
                 }
             }
 
@@ -1990,27 +1614,16 @@ export default class GpuMenuComponent {
         if(!Array.isArray(displaysData)) return;
 
         displaysData = displaysData.filter(d => !d.connector.toLowerCase().includes('writeback'));
-        if(!displaysData || displaysData.length === 0) {
-            return;
-        }
 
         for(const section of this.sections) {
-            let connected = 0;
-            let total = 0;
+            const displays = displaysData.filter(d => d.uuid === section.uuid);
+            const connected = displays.filter(d => d.status === 'connected').length;
 
-            const displays = [];
-
-            for(const displayData of displaysData) {
-                if(section.uuid === displayData.uuid) {
-                    if(displayData.status === 'connected') {
-                        connected++;
-                    }
-                    total++;
-                }
-                displays.push(displayData);
-            }
             if(section.displaysTitle) {
-                section.displaysTitle.text = _('%d/%d Displays Connected').format(connected, total);
+                section.displaysTitle.text =
+                    displays.length > 0
+                        ? _('%d/%d Displays Connected').format(connected, displays.length)
+                        : _('No Connected Display');
             }
 
             if(section.displaysPopup) {
@@ -2028,18 +1641,15 @@ export default class GpuMenuComponent {
         Utils.gpuMonitor.requestGpuDetails(this);
         Utils.gpuMonitor.listen(this, 'displays', this.updateDisplays.bind(this));
 
-        const gpuData = Utils.gpuMonitor.getCurrentValue('gpu') as Map<
-            string,
-            GenericGpuInfo
-        > | null;
         if(Utils.gpuMonitor.hasFreshValue('gpu', Utils.gpuMonitor.updateFrequencyMs * 3)) {
             try {
-                this.update(gpuData ?? this.lastData);
+                this.update(Utils.gpuMonitor.getCurrentValue('gpu'));
             } catch(e: any) {
                 Utils.error('Error updating gpu menu', e);
             }
-        } else {
-            if(this.loadingIcon) MenuBase.startLoadingIcon(this.loadingIcon);
+        } else if(this.loadingIcon && Utils.gpuMonitor.getMonitoredGPUs()?.length) {
+            // Without monitored GPUs there's nothing to wait for
+            MenuBase.startLoadingIcon(this.loadingIcon);
         }
 
         this.scheduleDisplayUpdate();
@@ -2080,7 +1690,6 @@ export default class GpuMenuComponent {
         this.onClose();
         Config.clear(this);
 
-        if(this.title) Config.clear(this.title);
         if(this.noGPULabel) Config.clear(this.noGPULabel);
         this.noGPULabel = undefined;
 

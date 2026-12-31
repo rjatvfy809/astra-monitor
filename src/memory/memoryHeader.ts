@@ -117,7 +117,7 @@ export default GObject.registerClass(
 
         buildIcon() {
             const defaultStyle = 'margin-left:2px;margin-right:4px;';
-            let iconSize = Config.get_int('storage-header-icon-size');
+            let iconSize = Config.get_int('memory-header-icon-size');
             iconSize = Math.max(8, Math.min(30, iconSize));
             this.icon = new St.Icon({
                 fallbackGicon: Utils.getLocalIcon('am-memory-symbolic'),
@@ -144,6 +144,13 @@ export default GObject.registerClass(
                 if(alerts.size > 0) this.icon.style = defaultStyle + 'color:' + alertColor + ';';
                 else if(baseColor) this.icon.style = defaultStyle + 'color:' + baseColor + ';';
                 else this.icon.style = defaultStyle;
+            };
+
+            const setAlert = (name: string, active: boolean) => {
+                if(alerts.has(name) === active) return;
+                if(active) alerts.add(name);
+                else alerts.delete(name);
+                updateIconColor();
             };
 
             const setIconBaseColor = () => {
@@ -204,34 +211,15 @@ export default GObject.registerClass(
                 )
                     return;
 
-                if(percentageThreshold > 0) {
-                    const perc = Math.round((usage.used / usage.total) * 100);
-                    if(perc < percentageThreshold) {
-                        if(alerts.has('memoryUsage')) {
-                            alerts.delete('memoryUsage');
-                            updateIconColor();
-                        }
-                    } else {
-                        if(!alerts.has('memoryUsage')) {
-                            alerts.add('memoryUsage');
-                            updateIconColor();
-                        }
-                    }
-                }
-
-                if(freeThreshold > 0) {
-                    if(usage.free >= freeThreshold * 1000 * 1000) {
-                        if(alerts.has('memoryFree')) {
-                            alerts.delete('memoryFree');
-                            updateIconColor();
-                        }
-                    } else {
-                        if(!alerts.has('memoryFree')) {
-                            alerts.add('memoryFree');
-                            updateIconColor();
-                        }
-                    }
-                }
+                const percentage = Math.round((usage.used / usage.total) * 100);
+                setAlert(
+                    'memoryUsage',
+                    percentageThreshold > 0 && percentage >= percentageThreshold
+                );
+                setAlert(
+                    'memoryFree',
+                    freeThreshold > 0 && usage.free < freeThreshold * 1000 * 1000
+                );
             });
         }
 

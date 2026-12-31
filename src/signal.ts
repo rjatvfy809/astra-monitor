@@ -94,11 +94,6 @@ export default class Signal {
         Signal.clearDestroyHandler(subject);
     }
 
-    static disconnectAll(subject: any) {
-        Signal.disconnect(subject);
-        Signal.disconnectAfter(subject);
-    }
-
     static clear(subject: any) {
         Signal.disconnect(subject);
         Signal.disconnectAfter(subject);

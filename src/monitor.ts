@@ -144,10 +144,12 @@ export default class Monitor {
             this.usageHistoryTime.set(key, times);
         }
 
-        if(this.enqueuedUpdates.includes(key) && values.length > 0) {
+        const enqueued = this.enqueuedUpdates.includes(key);
+        if(enqueued) this.enqueuedUpdates = this.enqueuedUpdates.filter(k => k !== key);
+
+        if(enqueued && values.length > 0) {
             values[0] = value;
             times[0] = Date.now();
-            this.enqueuedUpdates = this.enqueuedUpdates.filter(k => k !== key);
         } else {
             values.unshift(value);
             times.unshift(Date.now());
@@ -159,6 +161,7 @@ export default class Monitor {
     }
 
     setUsageValue(key: string, value: any) {
+        this.enqueuedUpdates = this.enqueuedUpdates.filter(k => k !== key);
         this.usageHistory.set(key, [value]);
         this.usageHistoryTime.set(key, [Date.now()]);
     }
@@ -169,12 +172,6 @@ export default class Monitor {
         return values;
     }
 
-    getUsageHistoryTimes(key: string): number[] {
-        const times = this.usageHistoryTime.get(key);
-        if(times === undefined) return [];
-        return times;
-    }
-
     getCurrentValue(key: string): any | null {
         const values = this.usageHistory.get(key);
         if(values === undefined) return null;
@@ -183,8 +180,7 @@ export default class Monitor {
 
     getCurrentValueTime(key: string): number {
         const times = this.usageHistoryTime.get(key);
-        if(times === undefined) return 0;
-        return times[0];
+        return times?.[0] ?? 0;
     }
 
     getValueAgeMs(key: string): number | null {
@@ -199,11 +195,6 @@ export default class Monitor {
 
         const valueAge = this.getValueAgeMs(key);
         return valueAge !== null && valueAge <= maxAgeMs;
-    }
-
-    isDueWithin(ms: number): boolean {
-        const dueIn = this.dueIn;
-        return dueIn >= 0 && dueIn <= ms;
     }
 
     resetUsageHistory(key: string) {

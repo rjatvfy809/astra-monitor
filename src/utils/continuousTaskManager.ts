@@ -248,6 +248,13 @@ export default class ContinuousTaskManager {
                     }
                     this.readOutput(generation, cancellable, resolve, reject, stdout);
                 } else {
+                    // The last lines may still be waiting for the flush timer
+                    const { interval, idle } = this.options?.flush ?? {};
+                    if(this.currentTask === generation && this.output && (interval || idle)) {
+                        this.callback({ result: this.output, exit: false });
+                        this.output = '';
+                    }
+
                     this.exit(generation);
                     try {
                         stdout.close(null);

@@ -35,8 +35,6 @@ export default class XMLParser {
     // complete before the next one can safely start: concurrent calls are serialized
     private parseQueue: Promise<unknown> = Promise.resolve();
 
-    constructor() {}
-
     public parse(
         xml: string,
         skips: string[] = [],
@@ -96,73 +94,64 @@ export default class XMLParser {
                 }
 
                 this.pos = nextLessThan;
-                this.skipToNextImportantChar();
 
-                if(this.xml[this.pos] === '<') {
-                    // handle comments
-                    if(this.xml.startsWith('<!--', this.pos)) {
-                        const endComment = this.xml.indexOf('-->', this.pos);
-                        this.pos = endComment !== -1 ? endComment + 3 : this.xml.length;
-                        continue;
+                // handle comments
+                if(this.xml.startsWith('<!--', this.pos)) {
+                    const endComment = this.xml.indexOf('-->', this.pos);
+                    this.pos = endComment !== -1 ? endComment + 3 : this.xml.length;
+                    continue;
+                }
+
+                if(this.xml[this.pos + 1] === '/') {
+                    // Closing tag
+                    const endOfTag = this.xml.indexOf('>', this.pos);
+                    if(endOfTag === -1) break; // Truncated XML
+                    this.pos = endOfTag + 1;
+
+                    const finishedObject = this.objStack.pop();
+                    if(this.objStack.length === 0) {
+                        // We closed the root tag
+                        if(rootObjName) {
+                            rootObj[rootObjName] = finishedObject ?? {};
+                            return rootObj;
+                        }
+                        return finishedObject;
+                    }
+                    // Update currentObj to the now-top of the stack
+                    this.currentObj = this.objStack[this.objStack.length - 1];
+                } else {
+                    // Opening tag
+                    if(!this.parseTag()) break; // Could not find tag: malformed XML
+
+                    // Check if this tag should be skipped entirely
+                    if(skips.includes(this.currentTagName)) {
+                        // Skip attributes and the entire content until the matching closing tag
+                        // eslint-disable-next-line no-await-in-loop
+                        await this.skipAttributesAndBlock(this.currentTagName, yieldIfNeeded);
+                        continue; // Move to the next iteration
                     }
 
-                    if(this.xml[this.pos + 1] === '/') {
-                        // Closing tag
-                        this.pos = this.xml.indexOf('>', this.pos) + 1;
-                        const finishedObject = this.objStack.pop();
-                        if(this.objStack.length === 0) {
-                            // We closed the root tag
-                            if(rootObjName) {
-                                rootObj[rootObjName] = finishedObject ?? {};
-                                return rootObj;
-                            }
-                            return finishedObject;
-                        }
-                        // Update currentObj to the now-top of the stack
-                        this.currentObj = this.objStack[this.objStack.length - 1];
+                    // Otherwise, parse the attributes
+                    const newObj: XMLObject = {};
+                    const selfClosing = this.parseAttributesInto(newObj);
+
+                    // If there's no current object, this is the root object
+                    if(!this.currentObj) {
+                        rootObjName = this.currentTagName;
+                        if(selfClosing) return { [rootObjName]: newObj };
                     } else {
-                        // Opening tag
-                        if(!this.parseTag()) break; // Could not find tag: malformed XML
+                        // Insert newObj under the current tag
+                        const existing = this.currentObj[this.currentTagName];
+                        if(!existing) this.currentObj[this.currentTagName] = newObj;
+                        else if(Array.isArray(existing)) existing.push(newObj);
+                        else this.currentObj[this.currentTagName] = [existing as XMLObject, newObj];
+                    }
 
-                        // Check if this tag should be skipped entirely
-                        if(skips.includes(this.currentTagName)) {
-                            // Skip attributes and the entire content until the matching closing tag
-                            // eslint-disable-next-line no-await-in-loop
-                            await this.skipAttributesAndBlock(this.currentTagName, yieldIfNeeded);
-                            continue; // Move to the next iteration
-                        }
-
-                        // Otherwise, parse the attributes
-                        const newObj: XMLObject = {};
-                        this.parseAttributesInto(newObj);
-
-                        // If there's no current object, this is the root object
-                        if(!this.currentObj) {
-                            rootObjName = this.currentTagName;
-                            this.currentObj = newObj;
-                        } else {
-                            // Insert newObj under the current tag
-                            if(!this.currentObj[this.currentTagName]) {
-                                this.currentObj[this.currentTagName] = newObj;
-                            } else if(Array.isArray(this.currentObj[this.currentTagName])) {
-                                (this.currentObj[this.currentTagName] as Array<XMLObject>).push(
-                                    newObj
-                                );
-                            } else {
-                                this.currentObj[this.currentTagName] = [
-                                    this.currentObj[this.currentTagName] as XMLObject,
-                                    newObj,
-                                ];
-                            }
-                        }
-
-                        // Push the new object onto the stack
+                    // A self-closing tag has no content and no closing tag
+                    if(!selfClosing) {
                         this.objStack.push(newObj);
                         this.currentObj = newObj;
                     }
-                } else {
-                    // Not a '<' for some reason—skip it
-                    this.pos++;
                 }
 
                 // Yield at the end of each main loop iteration if we've exceeded the time slice.
@@ -226,19 +215,6 @@ export default class XMLParser {
         }
     }
 
-    private skipToNextImportantChar(): void {
-        const nextTagOpen = this.xml.indexOf('<', this.pos);
-        const nextTagClose = this.xml.indexOf('>', this.pos);
-        if(nextTagOpen === -1 && nextTagClose === -1) return;
-        if(nextTagOpen !== -1 && nextTagClose !== -1) {
-            this.pos = Math.min(nextTagOpen, nextTagClose);
-        } else if(nextTagOpen === -1) {
-            this.pos = nextTagClose;
-        } else {
-            this.pos = nextTagOpen;
-        }
-    }
-
     private parseTag(): boolean {
         const firstSpace = this.xml.indexOf(' ', this.pos);
         const firstClosure = this.xml.indexOf('>', this.pos);
@@ -252,20 +228,31 @@ export default class XMLParser {
         // Extract the tag name
         this.currentTagName = this.xml.substring(this.pos + 1, endOfTagName).trim();
         this.pos = endOfTagName;
+        // Self-closing without attributes: leave the slash to parseAttributesInto
+        if(this.currentTagName.endsWith('/')) {
+            this.currentTagName = this.currentTagName.slice(0, -1);
+            this.pos = endOfTagName - 1;
+        }
         return true;
     }
 
-    private parseAttributesInto(attrs: XMLObject): void {
+    /** @returns whether the tag is self-closing: <tag/> */
+    private parseAttributesInto(attrs: XMLObject): boolean {
         // Skip any spaces between tag name and the first attribute or closing '>'
         while(this.xml[this.pos] === ' ') this.pos++;
 
         // If we reached '>' right away, no attributes
         if(this.xml[this.pos] === '>') {
             this.pos++; // Move past '>'
-            return;
+            return false;
         }
 
         while(this.pos < this.xml.length && this.xml[this.pos] !== '>') {
+            if(this.xml.startsWith('/>', this.pos)) {
+                this.pos += 2;
+                return true;
+            }
+
             // Find the end of this tag or the next attribute
             let nextSpace = this.xml.indexOf(' ', this.pos);
             const nextEqual = this.xml.indexOf('=', this.pos);
@@ -304,8 +291,11 @@ export default class XMLParser {
                 if(quoteChar === '"' || quoteChar === "'") {
                     this.pos++; // Move past opening quote
                     const endQuote = this.xml.indexOf(quoteChar, this.pos);
-                    const attrValue = this.xml.substring(this.pos, endQuote);
-                    attrs[attrName] = attrValue; // Assign string value
+                    if(endQuote === -1) {
+                        this.pos = this.xml.length; // Truncated XML
+                        break;
+                    }
+                    attrs[attrName] = this.decodeEntities(this.xml.substring(this.pos, endQuote));
                     this.pos = endQuote + 1; // Move past closing quote
                 } else {
                     // Handle as number or boolean
@@ -329,6 +319,17 @@ export default class XMLParser {
                 break;
             }
         }
+        return false;
+    }
+
+    private decodeEntities(text: string): string {
+        if(!text.includes('&')) return text;
+        return text
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&apos;/g, "'")
+            .replace(/&amp;/g, '&');
     }
 
     private parseTextContent(startPos: number): string {
@@ -337,11 +338,11 @@ export default class XMLParser {
             // No more tags found; return remaining text
             const text = this.xml.substring(startPos).trim();
             this.pos = this.xml.length;
-            return text;
+            return this.decodeEntities(text);
         }
         const textContent = this.xml.substring(startPos, endPos).trim();
         this.pos = endPos; // Update global position to the start of the next tag
-        return textContent;
+        return this.decodeEntities(textContent);
     }
 
     // -------------------------------------------------------------------------
@@ -402,22 +403,19 @@ export default class XMLParser {
             }
             this.pos = nextOpen;
 
-            // Check if it's a closing tag for this element
-            if(this.xml.startsWith(closePrefix, this.pos)) {
-                level--;
-            }
-            // Check if it's a nested opening tag of the same name
-            else if(this.xml.startsWith(openPrefix, this.pos)) {
-                level++;
-            }
-
-            // Move past '>'
             const nextClose = this.xml.indexOf('>', this.pos + 1);
             if(nextClose === -1) {
                 // Malformed XML, just jump to the end
                 this.pos = this.xml.length;
                 break;
             }
+
+            // A closing tag for this element, or a nested one with the same name
+            if(this.xml.startsWith(closePrefix, this.pos)) level--;
+            else if(this.xml.startsWith(openPrefix, this.pos) && this.xml[nextClose - 1] !== '/')
+                level++;
+
+            // Move past '>'
             this.pos = nextClose + 1;
         }
     }

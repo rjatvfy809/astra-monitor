@@ -194,14 +194,15 @@ export default GObject.registerClass(
             this.bars = new NetworkBars({ numBars: 2, header: true, mini: true, width: 0.5 });
             Config.bind('network-header-bars', this.bars, 'visible', Gio.SettingsBindFlags.GET);
 
-            Utils.networkMonitor.listen(this.bars, 'networkIO', () => {
-                if(!Config.get_boolean('network-header-bars')) return;
+            Utils.networkMonitor.listen(this.bars, 'networkIO', this.updateBars.bind(this));
+        }
 
-                const usage = Utils.networkMonitor.getCurrentValue('networkIO');
-                const maxSpeeds = Utils.networkMonitor.detectedMaxSpeeds;
-                this.bars.setMaxSpeeds(maxSpeeds);
-                this.bars.setUsage(usage);
-            });
+        updateBars() {
+            if(!this.visible) return;
+            if(!Config.get_boolean('network-header-bars')) return;
+
+            this.bars.setMaxSpeeds(Utils.networkMonitor.detectedMaxSpeeds);
+            this.bars.setUsage(Utils.networkMonitor.getCurrentValue('networkIO'));
         }
 
         buildGraph() {
@@ -285,8 +286,7 @@ export default GObject.registerClass(
                 const threshold = Config.get_int('network-header-io-threshold');
 
                 if(bytesUploadedPerSec < threshold * 1000) bytesUploadedPerSec = 0;
-
-                if(bytesDownloadedPerSec < threshold * 100) bytesDownloadedPerSec = 0;
+                if(bytesDownloadedPerSec < threshold * 1000) bytesDownloadedPerSec = 0;
 
                 const unit = Config.get_string('network-io-unit');
                 let maxFigures = Config.get_int('network-header-io-figures');
@@ -355,13 +355,9 @@ export default GObject.registerClass(
         update() {
             this.maxWidths = [];
 
+            this.updateBars();
             this.updateGraph();
             this.updateSpeed();
-        }
-
-        redraw(): void {
-            this.maxWidths = [];
-            this.fixSpeedContainerStyle();
         }
 
         createTooltip() {

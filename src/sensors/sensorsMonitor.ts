@@ -237,14 +237,6 @@ export default class SensorsMonitor extends Monitor {
 
     reset() {
         this.updateSensorsDataTask?.cancel();
-
-        this.ignoredSensorsRegex = null;
-        this.ignoredSensorsCategoryRegex = null;
-        this.ignoredSensorsAttributeRegex = null;
-    }
-
-    override start() {
-        super.start();
     }
 
     override stop() {
@@ -317,42 +309,19 @@ export default class SensorsMonitor extends Monitor {
             }
         }
 
-        if(this.prefSensor1Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefSensor1Source.path)) return true;
-        }
-
-        if(this.prefSensor2Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefSensor2Source.path)) return true;
-        }
-
-        if(this.prefTooltipSensor1Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefTooltipSensor1Source.path)) return true;
-        }
-
-        if(this.prefTooltipSensor2Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefTooltipSensor2Source.path)) return true;
-        }
-
-        if(this.prefTooltipSensor3Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefTooltipSensor3Source.path)) return true;
-        }
-
-        if(this.prefTooltipSensor4Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefTooltipSensor4Source.path)) return true;
-        }
-
-        if(this.prefTooltipSensor5Source?.service === service) {
-            if(!path) return true;
-            if(Utils.comparePaths(path, this.prefTooltipSensor5Source.path)) return true;
-        }
-
-        return false;
+        const sources = [
+            this.prefSensor1Source,
+            this.prefSensor2Source,
+            this.prefTooltipSensor1Source,
+            this.prefTooltipSensor2Source,
+            this.prefTooltipSensor3Source,
+            this.prefTooltipSensor4Source,
+            this.prefTooltipSensor5Source,
+        ];
+        return sources.some(
+            source =>
+                source?.service === service && (!path || Utils.comparePaths(path, source.path))
+        );
     }
 
     async updateSensorsData(lmSensorsData: PromiseValueHolder<string>): Promise<boolean> {
@@ -372,16 +341,7 @@ export default class SensorsMonitor extends Monitor {
 
                     let device = data.hwmon.children.get(deviceName);
                     if(!device) {
-                        let deviceLabel;
-                        const split = deviceName.split('-{$');
-                        const deviceNames = Array.from(hwmonDevices.keys()).map(
-                            name => name.split('-{$')[0]
-                        );
-                        if(deviceNames.filter(name => name === split[0]).length === 1)
-                            deviceLabel = Utils.capitalize(split[0]);
-                        else
-                            deviceLabel =
-                                Utils.capitalize(split[0]) + ' - ' + split[1].replace(/}$/, '');
+                        const deviceLabel = Utils.getHwmonDeviceLabel(deviceName, hwmonDevices);
 
                         if(
                             this.ignoredSensorsRegex !== null &&
@@ -474,13 +434,12 @@ export default class SensorsMonitor extends Monitor {
 
             // "lm-sensors" provider
             try {
-                let lmSensorsDataValue = await lmSensorsData.getValue();
-                if(!lmSensorsDataValue) return false;
+                const lmSensorsDataValue = await lmSensorsData.getValue();
 
                 // remove trailing commas
-                lmSensorsDataValue = lmSensorsDataValue.replace(/,\s*(?=}|])/g, '');
-
-                const parsedData = JSON.parse(lmSensorsDataValue) as any;
+                const parsedData = lmSensorsDataValue
+                    ? (JSON.parse(lmSensorsDataValue.replace(/,\s*(?=}|])/g, '')) as any)
+                    : null;
                 if(parsedData) {
                     for(const [deviceName, deviceData] of Object.entries(parsedData)) {
                         if(

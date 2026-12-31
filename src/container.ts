@@ -60,7 +60,8 @@ export default GObject.registerClass(
             Utils.log('Initializing container');
 
             const panelBox = Config.get_string('panel-box');
-            if(panelBox === 'left') MenuBase.openingSide = St.Side.LEFT;
+            // Static: it outlives disabling the extension, so it's always set
+            MenuBase.openingSide = panelBox === 'left' ? St.Side.LEFT : St.Side.RIGHT;
 
             this.headers = new Map();
 
@@ -183,9 +184,9 @@ export default GObject.registerClass(
                     continue;
                 }
                 if(monitor === 'sensors') {
-                    const sonsorHeader = new SensorsHeader();
-                    this.addHeaders('sensors', sonsorHeader);
-                    (Main.panel as any).menuManager.addMenu(sonsorHeader.getMenu());
+                    const sensorsHeader = new SensorsHeader();
+                    this.addHeaders('sensors', sensorsHeader);
+                    (Main.panel as any).menuManager.addMenu(sensorsHeader.getMenu());
                     continue;
                 }
             }
@@ -219,6 +220,12 @@ export default GObject.registerClass(
         }
 
         updatePanel() {
+            // Not placed yet: place() reads the current settings
+            if(!this.uuid) {
+                this.reorderHeaders();
+                return;
+            }
+
             const panelBox = Config.get_string('panel-box');
 
             const boxes = {

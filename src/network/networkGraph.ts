@@ -23,8 +23,6 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import Cairo from 'gi://cairo';
 
-import { gettext as _, ngettext } from 'resource:///org/gnome/shell/extensions/extension.js';
-
 import GraphBase, { CairoContext, GraphProps } from '../graph.js';
 import Config from '../config.js';
 import Utils, { Color } from '../utils/utils.js';
@@ -41,8 +39,6 @@ export default GObject.registerClass(
 
         protected maxUploadSpeedLabel?: St.Label;
         protected maxDownloadSpeedLabel?: St.Label;
-        private thenLabel?: St.Label;
-        private nowLabel?: St.Label;
 
         constructor(params: NetworkGraphProps) {
             super(params);
@@ -125,41 +121,38 @@ export default GObject.registerClass(
             });
             this.historyGrid.attach(label, 2, 2, 1, 1);
 
-            const seconds = Utils.memoryMonitor.historyLength * Config.get_double('memory-update');
-            const limitInMins = seconds / 60;
-            const startLabel = (ngettext('%d min ago', '%d mins ago', limitInMins) as any).format(
-                limitInMins
-            );
-            this.thenLabel = new St.Label({ text: startLabel });
-            this.historyGrid.attach(this.thenLabel, 0, 3, 1, 1);
-            this.nowLabel = new St.Label({ text: _('now') });
-            this.historyGrid.attach(this.nowLabel, 1, 3, 1, 1);
+            this.addTimeLabels(Utils.networkMonitor.historyLength, 'network-update');
 
             Config.connect(this, 'changed::network-io-unit', () => {
                 if(!this.history) return;
 
                 const slicedHistory = this.history.slice(0, this.historyLimit);
 
-                const uploads = Utils.movingAverage(
-                    slicedHistory.map(networkIO => networkIO.bytesUploadedPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxUpload = Math.max(
-                    uploads.reduce((max, n) => Math.max(max, n), 0),
-                    56 * 1000
-                );
-
-                const downloads = Utils.movingAverage(
-                    slicedHistory.map(networkIO => networkIO.bytesDownloadedPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxDownload = Math.max(
-                    downloads.reduce((max, n) => Math.max(max, n), 0),
-                    256 * 1000
-                );
-
+                const [maxUpload, maxDownload] = this.getMaxSpeeds(slicedHistory);
                 this.refreshMaxSpeed(maxUpload, maxDownload);
             });
+        }
+
+        private getMaxSpeeds(slicedHistory: NetworkIO[]): [number, number] {
+            const uploads = Utils.movingAverage(
+                slicedHistory.map(networkIO => networkIO.bytesUploadedPerSec),
+                this.mini ? 2 : 4
+            );
+            const maxUpload = Math.max(
+                uploads.reduce((max, n) => Math.max(max, n), 0),
+                56 * 1000
+            );
+
+            const downloads = Utils.movingAverage(
+                slicedHistory.map(networkIO => networkIO.bytesDownloadedPerSec),
+                this.mini ? 2 : 4
+            );
+            const maxDownload = Math.max(
+                downloads.reduce((max, n) => Math.max(max, n), 0),
+                256 * 1000
+            );
+
+            return [maxUpload, maxDownload];
         }
 
         refreshMaxSpeed(maxUpload: number, maxDownload: number) {
@@ -197,24 +190,7 @@ export default GObject.registerClass(
                 const slicedHistory = this.history.slice(0, this.historyLimit);
                 const baseX = (this.historyLimit - slicedHistory.length) * pointSpacing;
 
-                const uploads = Utils.movingAverage(
-                    slicedHistory.map(networkIO => networkIO.bytesUploadedPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxUpload = Math.max(
-                    uploads.reduce((max, n) => Math.max(max, n), 0),
-                    56 * 1000
-                );
-
-                const downloads = Utils.movingAverage(
-                    slicedHistory.map(networkIO => networkIO.bytesDownloadedPerSec),
-                    this.mini ? 2 : 4
-                );
-                const maxDownload = Math.max(
-                    downloads.reduce((max, n) => Math.max(max, n), 0),
-                    256 * 1000
-                );
-
+                const [maxUpload, maxDownload] = this.getMaxSpeeds(slicedHistory);
                 this.refreshMaxSpeed(maxUpload, maxDownload);
 
                 ctx.setSourceRGBA(

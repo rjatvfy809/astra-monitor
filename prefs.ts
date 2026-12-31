@@ -91,6 +91,7 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
             PrefsUtils.expanded = new Map();
 
             Signal.connect(window, 'close-request', () => {
+                PrefsUtils.flushInputs();
                 Utils.clear();
 
                 this.active = null;
@@ -206,18 +207,25 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
         });
         menu.add(welcomeGroup);
 
-        const welcomeBtn = PrefsUtils.addButtonRow(
+        const addPageButton = (
+            props: Parameters<typeof PrefsUtils.addButtonRow>[0],
+            group: Parameters<typeof PrefsUtils.addButtonRow>[1],
+            getPage: () => Adw.NavigationPage
+        ) =>
+            PrefsUtils.addButtonRow(props, group, btn => {
+                const page = getPage();
+                if(navigation.content !== page) navigation.set_content(page);
+                this.activateItem(btn);
+            });
+
+        const welcomeBtn = addPageButton(
             {
                 title: '<b>' + _('Overview') + '</b>',
                 iconName: 'am-home-symbolic',
                 useMarkup: true,
             },
             welcomeGroup,
-            btn => {
-                if(navigation.content !== this.welcome.page)
-                    navigation.set_content(this.welcome.page);
-                this.activateItem(btn);
-            }
+            () => this.welcome.page
         );
 
         const generalGroup = new Adw.PreferencesGroup({
@@ -229,39 +237,23 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
         });
         menu.add(generalGroup);
 
-        const profilesBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('Profiles'),
-                iconName: 'am-profile-symbolic',
-            },
+        const profilesBtn = addPageButton(
+            { title: _('Profiles'), iconName: 'am-profile-symbolic' },
             generalGroup,
-            btn => {
-                if(navigation.content !== this.profiles.page)
-                    navigation.set_content(this.profiles.page);
-                this.activateItem(btn);
-            }
+            () => this.profiles.page
         );
 
-        {
+        const updateProfileName = () => {
             const currentProfile = Config.get_string('current-profile') ?? 'default';
             profilesBtn.subtitle = '  ' + currentProfile;
-        }
-        Config.connect(this, 'changed::current-profile', () => {
-            const currentProfile = Config.get_string('current-profile') ?? 'default';
-            profilesBtn.subtitle = '  ' + currentProfile;
-        });
+        };
+        updateProfileName();
+        Config.connect(profilesBtn, 'changed::current-profile', updateProfileName);
 
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Visualization'),
-                iconName: 'am-ui-symbolic',
-            },
+        addPageButton(
+            { title: _('Visualization'), iconName: 'am-ui-symbolic' },
             generalGroup,
-            btn => {
-                if(navigation.content !== this.visualization.page)
-                    navigation.set_content(this.visualization.page);
-                this.activateItem(btn);
-            }
+            () => this.visualization.page
         );
 
         const monitorsGroup = new Adw.PreferencesGroup({
@@ -273,371 +265,62 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
         });
         menu.add(monitorsGroup);
 
-        // Processors
-        let processorsDefaultBtn: Adw.ActionRow | null = null;
-
-        const processors = PrefsUtils.addExpanderRow(
-            {
-                title: _('Processors'),
-                iconName: 'am-cpu-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && processorsDefaultBtn) {
-                    processorsDefaultBtn.activate();
-                    if(processorsDefaultBtn.get_mapped()) processorsDefaultBtn.grab_focus();
+        // Expandable section: opening it also opens its first page
+        const addMonitor = (
+            title: string,
+            iconName: string,
+            pages: [title: string, getPage: () => Adw.NavigationPage][]
+        ) => {
+            let defaultBtn: Adw.ActionRow | null = null;
+            const section = PrefsUtils.addExpanderRow(
+                { title, iconName },
+                monitorsGroup,
+                'menu',
+                expanded => {
+                    if(!expanded || !defaultBtn) return;
+                    defaultBtn.activate();
+                    if(defaultBtn.get_mapped()) defaultBtn.grab_focus();
                 }
+            );
+            for(const [pageTitle, getPage] of pages) {
+                const button = addPageButton({ title: pageTitle, tabs: 1 }, section, getPage);
+                defaultBtn ??= button;
             }
-        );
-        processorsDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            processors,
-            () => {
-                if(navigation.content !== this.processors.generalPage)
-                    navigation.set_content(this.processors.generalPage);
-                this.activateItem(processorsDefaultBtn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            processors,
-            btn => {
-                if(navigation.content !== this.processors.headerPage)
-                    navigation.set_content(this.processors.headerPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Menu'),
-                tabs: 1,
-            },
-            processors,
-            btn => {
-                if(navigation.content !== this.processors.menuPage)
-                    navigation.set_content(this.processors.menuPage);
-                this.activateItem(btn);
-            }
-        );
+            return section;
+        };
 
-        // GPU
-        let gpuDefaultBtn: Adw.ActionRow | null = null;
-
-        const gpu = PrefsUtils.addExpanderRow(
-            {
-                title: _('GPU'),
-                iconName: 'am-gpu-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && gpuDefaultBtn) {
-                    gpuDefaultBtn.activate();
-                    if(gpuDefaultBtn.get_mapped()) gpuDefaultBtn.grab_focus();
-                }
-            }
-        );
-        gpuDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            gpu,
-            btn => {
-                if(navigation.content !== this.gpu.generalPage)
-                    navigation.set_content(this.gpu.generalPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            gpu,
-            btn => {
-                if(navigation.content !== this.gpu.headerPage)
-                    navigation.set_content(this.gpu.headerPage);
-                this.activateItem(btn);
-            }
-        );
-        /*PrefsUtils.addButtonRow(
-            {
-                title: _('Menu'),
-                tabs: 1,
-            },
-            gpu,
-            (btn) => {
-                if(navigation.content !== this.gpu.menuPage)
-                    navigation.set_content(this.gpu.menuPage);
-                this.activateItem(btn);
-            }
-        );*/
-
-        // NPU
-        let npuDefaultBtn: Adw.ActionRow | null = null;
-
-        const npu = PrefsUtils.addExpanderRow(
-            {
-                title: _('NPU'),
-                iconName: 'am-npu-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && npuDefaultBtn) {
-                    npuDefaultBtn.activate();
-                    if(npuDefaultBtn.get_mapped()) npuDefaultBtn.grab_focus();
-                }
-            }
-        );
-        npuDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            npu,
-            btn => {
-                if(navigation.content !== this.npu.generalPage)
-                    navigation.set_content(this.npu.generalPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            npu,
-            btn => {
-                if(navigation.content !== this.npu.headerPage)
-                    navigation.set_content(this.npu.headerPage);
-                this.activateItem(btn);
-            }
-        );
-
-        // Memory
-        let memoryDefaultBtn: Adw.ActionRow | null = null;
-
-        const memory = PrefsUtils.addExpanderRow(
-            {
-                title: _('Memory'),
-                iconName: 'am-memory-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && memoryDefaultBtn) {
-                    memoryDefaultBtn.activate();
-                    if(memoryDefaultBtn.get_mapped()) memoryDefaultBtn.grab_focus();
-                }
-            }
-        );
-        memoryDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            memory,
-            btn => {
-                if(navigation.content !== this.memory.generalPage)
-                    navigation.set_content(this.memory.generalPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            memory,
-            btn => {
-                if(navigation.content !== this.memory.headerPage)
-                    navigation.set_content(this.memory.headerPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Menu'),
-                tabs: 1,
-            },
-            memory,
-            btn => {
-                if(navigation.content !== this.memory.menuPage)
-                    navigation.set_content(this.memory.menuPage);
-                this.activateItem(btn);
-            }
-        );
-
-        // Storage
-        let storageDefaultBtn: Adw.ActionRow | null = null;
-
-        const storage = PrefsUtils.addExpanderRow(
-            {
-                title: _('Storage'),
-                iconName: 'am-harddisk-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && storageDefaultBtn) {
-                    storageDefaultBtn.activate();
-                    if(storageDefaultBtn.get_mapped()) storageDefaultBtn.grab_focus();
-                }
-            }
-        );
-        storageDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            storage,
-            btn => {
-                if(navigation.content !== this.storage.generalPage)
-                    navigation.set_content(this.storage.generalPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            storage,
-            btn => {
-                if(navigation.content !== this.storage.headerPage)
-                    navigation.set_content(this.storage.headerPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Menu'),
-                tabs: 1,
-            },
-            storage,
-            btn => {
-                if(navigation.content !== this.storage.menuPage)
-                    navigation.set_content(this.storage.menuPage);
-                this.activateItem(btn);
-            }
-        );
-
-        // Network
-        let networkDefaultBtn: Adw.ActionRow | null = null;
-
-        const network = PrefsUtils.addExpanderRow(
-            {
-                title: _('Network'),
-                iconName: 'am-network-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && networkDefaultBtn) {
-                    networkDefaultBtn.activate();
-                    if(networkDefaultBtn.get_mapped()) networkDefaultBtn.grab_focus();
-                }
-            }
-        );
-        networkDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            network,
-            btn => {
-                if(navigation.content !== this.network.generalPage)
-                    navigation.set_content(this.network.generalPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            network,
-            btn => {
-                if(navigation.content !== this.network.headerPage)
-                    navigation.set_content(this.network.headerPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Menu'),
-                tabs: 1,
-            },
-            network,
-            btn => {
-                if(navigation.content !== this.network.menuPage)
-                    navigation.set_content(this.network.menuPage);
-                this.activateItem(btn);
-            }
-        );
-
-        // Sensors
-        let sensorsDefaultBtn: Adw.ActionRow | null = null;
-
-        const sensors = PrefsUtils.addExpanderRow(
-            {
-                title: _('Sensors'),
-                iconName: 'am-temperature-symbolic',
-            },
-            monitorsGroup,
-            'menu',
-            expanded => {
-                if(expanded && sensorsDefaultBtn) {
-                    sensorsDefaultBtn.activate();
-                    if(sensorsDefaultBtn.get_mapped()) sensorsDefaultBtn.grab_focus();
-                }
-            }
-        );
-        sensorsDefaultBtn = PrefsUtils.addButtonRow(
-            {
-                title: _('General'),
-                tabs: 1,
-            },
-            sensors,
-            btn => {
-                if(navigation.content !== this.sensors.generalPage)
-                    navigation.set_content(this.sensors.generalPage);
-                this.activateItem(btn);
-            }
-        );
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Header'),
-                tabs: 1,
-            },
-            sensors,
-            btn => {
-                if(navigation.content !== this.sensors.headerPage)
-                    navigation.set_content(this.sensors.headerPage);
-                this.activateItem(btn);
-            }
-        );
-        /*PrefsUtils.addButtonRow(
-            {
-                title: _('Menu'),
-                tabs: 1,
-            },
-            sensors,
-            (btn) => {
-                if(navigation.content !== this.sensors.menuPage)
-                    navigation.set_content(this.sensors.menuPage);
-                this.activateItem(btn);
-            }
-        );*/
+        const processors = addMonitor(_('Processors'), 'am-cpu-symbolic', [
+            [_('General'), () => this.processors.generalPage],
+            [_('Header'), () => this.processors.headerPage],
+            [_('Menu'), () => this.processors.menuPage],
+        ]);
+        const gpu = addMonitor(_('GPU'), 'am-gpu-symbolic', [
+            [_('General'), () => this.gpu.generalPage],
+            [_('Header'), () => this.gpu.headerPage],
+        ]);
+        const npu = addMonitor(_('NPU'), 'am-npu-symbolic', [
+            [_('General'), () => this.npu.generalPage],
+            [_('Header'), () => this.npu.headerPage],
+        ]);
+        const memory = addMonitor(_('Memory'), 'am-memory-symbolic', [
+            [_('General'), () => this.memory.generalPage],
+            [_('Header'), () => this.memory.headerPage],
+            [_('Menu'), () => this.memory.menuPage],
+        ]);
+        const storage = addMonitor(_('Storage'), 'am-harddisk-symbolic', [
+            [_('General'), () => this.storage.generalPage],
+            [_('Header'), () => this.storage.headerPage],
+            [_('Menu'), () => this.storage.menuPage],
+        ]);
+        const network = addMonitor(_('Network'), 'am-network-symbolic', [
+            [_('General'), () => this.network.generalPage],
+            [_('Header'), () => this.network.headerPage],
+            [_('Menu'), () => this.network.menuPage],
+        ]);
+        const sensors = addMonitor(_('Sensors'), 'am-temperature-symbolic', [
+            [_('General'), () => this.sensors.generalPage],
+            [_('Header'), () => this.sensors.headerPage],
+        ]);
 
         const aboutGroup = new Adw.PreferencesGroup({
             hexpand: true,
@@ -648,102 +331,40 @@ export default class AstraMonitorPrefs extends ExtensionPreferences {
         });
         menu.add(aboutGroup);
 
-        // Utility
-        PrefsUtils.addButtonRow(
-            {
-                title: _('Utility'),
-                iconName: 'am-tools-symbolic',
-            },
+        addPageButton(
+            { title: _('Utility'), iconName: 'am-tools-symbolic' },
             aboutGroup,
-            btn => {
-                if(navigation.content !== this.utility.page)
-                    navigation.set_content(this.utility.page);
-                this.activateItem(btn);
-            }
+            () => this.utility.page
         );
-
-        // About
-        PrefsUtils.addButtonRow(
-            {
-                title: _('About'),
-                iconName: 'am-dialog-info-symbolic',
-            },
+        addPageButton(
+            { title: _('About'), iconName: 'am-dialog-info-symbolic' },
             aboutGroup,
-            btn => {
-                if(navigation.content !== this.about.page) navigation.set_content(this.about.page);
-                this.activateItem(btn);
-            }
+            () => this.about.page
         );
 
         toolbar.set_content(menu);
 
-        const defaultCategory = Config.get_string('queued-pref-category');
-        Config.set('queued-pref-category', '', 'string');
-        if(defaultCategory) {
-            if(defaultCategory === 'processors') {
-                if(processors) {
-                    processors.activate();
-                }
-            } else if(defaultCategory === 'gpu') {
-                if(gpu) {
-                    gpu.activate();
-                }
-            } else if(defaultCategory === 'npu') {
-                if(npu) {
-                    npu.activate();
-                }
-            } else if(defaultCategory === 'memory') {
-                if(memory) {
-                    memory.activate();
-                }
-            } else if(defaultCategory === 'storage') {
-                if(storage) {
-                    storage.activate();
-                }
-            } else if(defaultCategory === 'network') {
-                if(network) {
-                    network.activate();
-                }
-            } else if(defaultCategory === 'sensors') {
-                if(sensors) {
-                    sensors.activate();
-                }
-            } else if(defaultCategory === 'profiles') {
-                if(profilesBtn) {
-                    profilesBtn.activate();
-                }
-            } else {
-                if(welcomeBtn) {
-                    welcomeBtn.activate();
-                }
-            }
-        } else {
-            if(welcomeBtn) {
-                welcomeBtn.activate();
-            }
-        }
+        const categories: { [category: string]: Adw.ActionRow | Adw.ExpanderRow } = {
+            processors,
+            gpu,
+            npu,
+            memory,
+            storage,
+            network,
+            sensors,
+            profiles: profilesBtn,
+        };
+        const defaultCategory = Config.get_string('queued-pref-category') ?? '';
+        if(defaultCategory) Config.set('queued-pref-category', '', 'string');
+        (categories[defaultCategory] ?? welcomeBtn).activate();
+
         navigation.set_sidebar(sidebar);
-        return sidebar;
     }
 
-    public activateItem(item: Adw.ActionRow | null) {
-        if(!item) return;
-
-        if(this.active && this.active.title) {
-            this.active.remove_css_class('am-active');
-        }
-
+    private activateItem(item: Adw.ActionRow) {
+        this.active?.remove_css_class('am-active');
         item.add_css_class('am-active');
         this.active = item;
-    }
-
-    // @ts-expect-error never used
-    private static applyCssToWidget(widget: Gtk.Widget, cssString: string) {
-        const cssProvider = new Gtk.CssProvider();
-        cssProvider.load_from_data(cssString, cssString.length);
-        widget
-            .get_style_context()
-            .add_provider(cssProvider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
     private static addCss(cssData: string) {

@@ -139,17 +139,9 @@ export default class Storage {
             const disks = await Utils.listDisksAsync();
             const storageMain = Config.get_string('storage-main');
 
-            if(storageMain === '[default]' || !storageMain || !disks.has(storageMain)) {
+            if(!storageMain || !disks.has(storageMain)) {
                 const defaultId = Utils.findDefaultDisk(disks);
-                const currentStorageMain = Config.get_string('storage-main');
-                if(
-                    defaultId !== null &&
-                    (currentStorageMain === '[default]' ||
-                        !currentStorageMain ||
-                        !disks.has(currentStorageMain))
-                ) {
-                    Config.set('storage-main', defaultId, 'string');
-                }
+                if(defaultId !== null) Config.set('storage-main', defaultId, 'string');
             }
 
             const choicesSource = [];
@@ -229,26 +221,16 @@ export default class Storage {
                 }
 
                 toggle.connect('state-set', (_switchObj, state) => {
-                    let ignored = Config.get_json('storage-ignored');
-                    if(!Array.isArray(ignored)) ignored = [];
+                    row.subtitle = state ? _('Ignored') : _('Active');
+                    icon.iconName = state ? 'am-dialog-error-symbolic' : 'am-dialog-ok-symbolic';
 
-                    if(state) {
-                        row.subtitle = _('Ignored');
-                        icon.iconName = 'am-dialog-error-symbolic';
-
-                        if(!ignored.includes(name)) {
-                            ignored.push(name);
-                        }
-                        Config.set('storage-ignored', ignored, 'json');
-                    } else {
-                        row.subtitle = _('Active');
-                        icon.iconName = 'am-dialog-ok-symbolic';
-
-                        if(ignored.includes(name)) {
-                            ignored = ignored.filter((deviceName: string) => deviceName !== name);
-                        }
-                        Config.set('storage-ignored', ignored, 'json');
-                    }
+                    const saved = Config.get_json('storage-ignored');
+                    const ignored = (Array.isArray(saved) ? saved : []).filter(
+                        (deviceName: string) => deviceName !== name
+                    );
+                    if(state) ignored.push(name);
+                    Config.set('storage-ignored', ignored, 'json');
+                    return false;
                 });
 
                 row.add_suffix(toggle);
@@ -546,7 +528,7 @@ export default class Storage {
             ioSection,
             { min: 2, max: 4, digits: 0, step: 1, page: 1 },
             true,
-            3
+            2
         );
         PrefsUtils.addSpinRow(
             { title: _('IO Speed Threshold'), subtitle: _('in kB/s'), tabs: 2 },
