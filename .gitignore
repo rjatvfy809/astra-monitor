@@ -32,3 +32,20 @@ po/*.po~
 
 # Ignore TODOs
 TODOs.txt
+
+# Files of AI tools stay on disk, not in git
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+GEMINI.md
+PROJECT_PROFILE.md
+.cursorrules
+.mcp.json
+.worktreeinclude
+.agent/
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/
+.mcp/
